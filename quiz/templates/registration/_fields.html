@@ -1,0 +1,8 @@
+{% for field in form %}
+<div class="field">
+  <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+  {{ field }}
+  {% if field.help_text %}<span class="help" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}
+  {% if field.errors %}<span class="err" id="{{ field.auto_id }}_error">{% include "quiz/icons/alert.html" %}<span>{% for e in field.errors %}{{ e }} {% endfor %}</span></span>{% endif %}
+</div>
+{% endfor %}

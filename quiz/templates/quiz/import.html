@@ -1,0 +1,19 @@
+{% extends "quiz/base.html" %}
+{% comment %}
+The import page moved into the admin, where it has a "check before importing" step.
+This old address only forwards there.
+{% endcomment %}
+{% block title %}Import questions{% endblock %}
+{% block wrap_class %}narrow{% endblock %}
+{% block content %}
+<meta http-equiv="refresh" content="0; url={% url 'admin:quiz_quiz_import_detail' quiz.pk %}">
+<div class="stack-lg">
+  <header class="stack">
+    <span class="day-label">Staff</span>
+    <h1>Import questions has moved</h1>
+    <p class="muted">Questions for “{{ quiz.title }}” are now imported from the admin.</p>
+  </header>
+  {% if errors %}<div class="notice error" role="alert"><b>Nothing was imported.</b><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+  <div class="row"><a class="btn btn-primary" href="{% url 'admin:quiz_quiz_import_detail' quiz.pk %}">Open the import page</a></div>
+</div>
+{% endblock %}

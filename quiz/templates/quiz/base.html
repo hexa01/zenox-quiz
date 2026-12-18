@@ -1,0 +1,80 @@
+{% load static quiz_extras %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}Quizzes{% endblock %} | Zenox Academy</title>
+  <meta name="theme-color" content="#ffffff">
+  <script>document.documentElement.classList.add("js");try{var t=localStorage.getItem("zenox-theme");if(t){document.documentElement.dataset.theme=t;if(t==="dark")document.querySelector('meta[name="theme-color"]').content="#0a0a0a"}}catch(e){}</script>
+  <link rel="icon" type="image/png" href="{% static 'quiz/favicon-64.png' %}">
+  <link rel="apple-touch-icon" href="{% static 'quiz/apple-touch-icon.png' %}">
+  <link rel="stylesheet" href="{% static 'quiz/app.css' %}">
+  {# Web fonts never block the page: it renders in system fonts first and stays usable if Google Fonts can't be reached. #}
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&family=Space+Grotesk:wght@500;600;700&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&family=Space+Grotesk:wght@500;600;700&display=swap"></noscript>
+</head>
+<body class="{% block body_class %}{% endblock %}" data-now="{{ server_now_ms }}">
+  <a class="skip" href="#main">Skip to content</a>
+  {% firstof workshop.slug quiz.workshop.slug as page_ws %}
+  {% with here=request.resolver_match.url_name %}
+  <header class="nav">
+    <div class="wrap">
+      <a class="logo" href="{% url 'home' %}"><img src="{% static 'quiz/logo.webp' %}" alt="Zenox Academy quizzes, home" width="416" height="128" fetchpriority="high" translate="no"></a>
+      <button class="btn btn-ghost btn-icon" id="theme-toggle" type="button" aria-label="Switch to dark theme">
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20.99 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.78 9.79z"/></svg>
+      </button>
+      <button class="btn btn-ghost btn-icon nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav-menu">
+        <svg class="bars" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <svg class="close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="nav-menu" id="nav-menu">
+        <nav aria-label="Main">
+          <ul class="links">
+            <li><a href="{% url 'home' %}"{% if here == 'home' or here == 'workshop_detail' %} aria-current="page"{% endif %}>Quizzes</a></li>
+            {# The leaderboard link follows the workshop of the page you are on. #}
+            <li><a href="{% if page_ws %}{% url 'workshop_leaderboard' page_ws %}{% else %}{% url 'overall_leaderboard' %}{% endif %}"{% if here == 'overall_leaderboard' or here == 'workshop_leaderboard' %} aria-current="page"{% endif %}>Leaderboard</a></li>
+            {% if user.is_staff %}<li><a href="{% url 'admin:index' %}">Admin</a></li>{% endif %}
+          </ul>
+        </nav>
+        <div class="account">
+          {% if user.is_authenticated %}
+            <span class="who" title="{{ user|display_name }}"><span class="who-k">Signed in as </span>{{ user|display_name }}</span>
+            <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn btn-ghost btn-sm" type="submit">Log out</button></form>
+          {% else %}
+            <a class="btn btn-ghost btn-sm" href="{% url 'login' %}"{% if here == 'login' %} aria-current="page"{% endif %}>Log in</a>
+            <a class="btn btn-primary btn-sm" href="{% url 'signup' %}"{% if here == 'signup' %} aria-current="page"{% endif %}>Sign up</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </header>
+  {% endwith %}
+  {% block subnav %}{% endblock %}
+  <main id="main" tabindex="-1">
+    <div class="wrap {% block wrap_class %}{% endblock %}">
+      {% if messages %}
+        <div class="stack messages">
+          {% for message in messages %}<p class="notice {{ message.tags }}" role="{% if 'error' in message.tags %}alert{% else %}status{% endif %}">{{ message }}</p>{% endfor %}
+        </div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+  <footer class="footer">
+    <div class="wrap">
+      <div class="top">
+        <a class="logo" href="https://zenoxacademy.com/"><img src="{% static 'quiz/logo.webp' %}" alt="Zenox Academy" width="416" height="128" loading="lazy" translate="no"></a>
+        <div class="about">
+          {% firstof workshop.name quiz.workshop.name as page_ws_name %}
+          <p>{% if page_ws_name %}Quizzes for {{ page_ws_name }}.{% else %}Workshop quizzes and leaderboards.{% endif %}</p>
+          <a class="site" href="https://zenoxacademy.com/" translate="no">zenoxacademy.com</a>
+        </div>
+      </div>
+      <p class="legal">© {% now "Y" %} <span translate="no">Zenox Academy</span>. All rights reserved.</p>
+    </div>
+  </footer>
+  <script src="{% static 'quiz/app.js' %}"></script>
+</body>
+</html>

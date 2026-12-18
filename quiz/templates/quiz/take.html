@@ -1,0 +1,67 @@
+{% extends "quiz/base.html" %}
+{% block title %}{{ quiz.title }}{% endblock %}
+{% block body_class %}taking{% endblock %}
+{% block wrap_class %}narrow{% endblock %}
+{% block subnav %}
+<div class="timerbar">
+  <div class="wrap narrow">
+    <span class="title" aria-hidden="true">{{ quiz.title }}</span>
+    <button class="count" id="jump-unanswered" type="button" title="Go to the next unanswered question"><span><b id="answered-count" class="num">{{ n_answered }}</b> of <span class="num">{{ questions|length }}</span> answered</span><span class="sr-only">. Go to the next unanswered question</span>{% include "quiz/icons/chevron.html" %}</button>
+    <span class="save-status" id="save-status" role="status"></span>
+    <span class="clock" role="timer" aria-label="Time left" data-countdown="{{ attempt.deadline_ms }}" data-low-at="60" data-on-zero="submit"></span>
+  </div>
+  <div class="save-alert" id="save-alert" role="alert" data-message="Not saved yet, check your connection. Keep going: every answer is sent when you submit." data-login-message="You've been logged out. Log in again to keep your answers, then come back to this tab." data-login-url="{% url 'login' %}?next={{ request.path|urlencode }}" data-reload-message="This page is out of date, so new answers can't be saved. Reload it: the answers saved so far are kept.">
+    <div class="wrap narrow">{% include "quiz/icons/alert.html" %}<div><span></span> <a hidden></a></div></div>
+  </div>
+  <div class="progress" aria-hidden="true"><i id="progress-bar"></i></div>
+  <span class="sr-only" id="time-announce" aria-live="assertive"></span>
+</div>
+{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <header class="take-head stack">
+    <h1>{{ quiz.title }}</h1>
+    <p class="muted">Pick one answer for each question. You can change an answer until you submit.</p>
+    {% if quiz.workshop.name %}<p class="small muted">{{ quiz.workshop.name }}, day {{ quiz.day }}</p>{% endif %}
+  </header>
+  <form id="quiz-form" method="post" action="{% url 'quiz_submit' quiz.pk %}" data-total="{{ questions|length }}" data-save-url="{% url 'quiz_save' quiz.pk %}" class="stack-lg">
+    {% csrf_token %}
+    {% for item in questions %}
+    <fieldset class="question card flat" id="q{{ forloop.counter }}">
+      <legend class="qn">Question {{ forloop.counter }} of {{ questions|length }}{% if item.q.points != 1 %}<span class="pts">{{ item.q.points }} points</span>{% endif %}</legend>
+      <p class="qt" id="qt{{ forloop.counter }}">{{ item.q.text }}</p>
+      <div class="choices" role="radiogroup" aria-labelledby="qt{{ forloop.counter }}">
+        {% for c in item.choices %}
+        <label class="choice">
+          <input type="radio" name="q_{{ item.q.id }}" value="{{ c.id }}" {% if item.picked == c.id %}checked{% endif %}>
+          <span>{{ c.text }}</span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% endfor %}
+    <div class="submit-row">
+      <p class="small muted">Answers save as you pick them. The quiz submits itself when the timer reaches zero.</p>
+      <button class="btn btn-primary btn-lg" type="submit" data-busy-label="Submitting…">Submit answers</button>
+    </div>
+  </form>
+
+  {# Submit confirmation. Opened by app.js with showModal(); without JavaScript the form just submits. #}
+  <dialog class="sheet" id="submit-dialog" aria-labelledby="submit-dialog-title">
+    <h2 id="submit-dialog-title">Submit your answers?</h2>
+    <p>You can't change them after this.</p>
+    <div class="sheet-warn" id="submit-missing" hidden>
+      {% include "quiz/icons/alert.html" %}
+      <div>
+        <p><b id="submit-missing-text"></b></p>
+        <button class="linkish" type="button" id="submit-goto">Go to the first unanswered question</button>
+      </div>
+    </div>
+    <p class="sheet-time"><span id="submit-clock-label">Time left</span> <b class="num" role="timer" aria-labelledby="submit-clock-label" data-countdown="{{ attempt.deadline_ms }}"></b></p>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost btn-lg" type="button" id="submit-cancel">Keep working</button>
+      <button class="btn btn-primary btn-lg" type="button" id="submit-confirm" data-busy-label="Submitting…">Submit answers</button>
+    </div>
+  </dialog>
+</div>
+{% endblock %}

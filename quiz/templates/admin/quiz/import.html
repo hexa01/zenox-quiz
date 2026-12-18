@@ -1,0 +1,105 @@
+{% extends "admin/base_site.html" %}
+{% load unfold %}
+{% block content %}
+{% include "admin/quiz/_back.html" with back_label="Back to the quiz" %}
+<h1 class="font-semibold mb-4 text-2xl text-font-important-light tracking-tight dark:text-font-important-dark">{{ title }}</h1>
+<div class="flex flex-col gap-6 max-w-4xl">
+    <p class="leading-relaxed">
+        <span class="font-semibold text-font-important-light dark:text-font-important-dark">{{ quiz.workshop.name }} · Day {{ quiz.day }}.</span>
+        This quiz has {{ n_existing }} question{{ n_existing|pluralize }} now. New ones are added after them.
+    </p>
+
+    {% if n_attempts %}
+        <div class="flex gap-2 px-3 py-2.5 rounded-default bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-400" role="alert">
+            <span class="material-symbols-outlined md-18" aria-hidden="true">warning</span>
+            <span>{{ n_attempts }} student{{ n_attempts|pluralize }} already took this quiz. Adding questions lowers their percentage; replacing the questions also deletes the answers they gave.{% if quiz.is_live %} <b>The quiz is open right now.</b>{% endif %}</span>
+        </div>
+    {% endif %}
+
+    {% if errors %}
+        <div role="alert" class="border border-red-200 rounded-default dark:border-red-500/20">
+            <p class="bg-red-100 font-semibold px-3 py-2.5 text-red-700 dark:bg-red-500/20 dark:text-red-400">
+                Nothing was imported. Fix {{ errors|length }} problem{{ errors|length|pluralize }} in the text below, then check again.
+            </p>
+            <div class="overflow-x-auto">
+                <table class="w-full">
+                    <thead><tr><th class="font-semibold px-3 py-2 text-left whitespace-nowrap">Line</th><th class="font-semibold px-3 py-2 text-left">What is written there</th><th class="font-semibold px-3 py-2 text-left">Problem</th></tr></thead>
+                    <tbody>
+                    {% for error in errors %}
+                        <tr>
+                            <td class="border-t border-base-200 font-semibold px-3 py-2 text-font-important-light whitespace-nowrap dark:border-base-800 dark:text-font-important-dark">{% if error.line %}Line {{ error.line }}{% else %}–{% endif %}</td>
+                            <td class="border-t border-base-200 font-mono px-3 py-2 dark:border-base-800">{{ error.source|truncatechars:70 }}</td>
+                            <td class="border-t border-base-200 px-3 py-2 dark:border-base-800">{{ error.message }}</td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% elif ready %}
+        <div class="flex gap-2 px-3 py-2.5 rounded-default bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400" role="status">
+            <span class="material-symbols-outlined md-18" aria-hidden="true">check_circle</span>
+            <span><b>{{ preview|length }} question{{ preview|length|pluralize }} look{{ preview|length|pluralize:"s," }} fine.</b> Nothing is saved yet: read them through below, then press “Import”.</span>
+        </div>
+        {% if n_duplicates %}
+            <div class="flex gap-2 px-3 py-2.5 rounded-default bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-400" role="alert">
+                <span class="material-symbols-outlined md-18" aria-hidden="true">warning</span>
+                <span>{{ n_duplicates }} question{{ n_duplicates|pluralize }} below {{ n_duplicates|pluralize:"is,are" }} already in this quiz or pasted twice. Importing will add {{ n_duplicates|pluralize:"it,them" }} again.</span>
+            </div>
+        {% endif %}
+    {% endif %}
+
+    <form method="post" class="flex flex-col gap-4">
+        {% csrf_token %}
+        <div class="flex flex-col gap-6 lg:flex-row">
+            <div class="flex flex-col gap-2 grow min-w-0">
+                <label for="{{ form.text.id_for_label }}" class="font-semibold text-font-important-light dark:text-font-important-dark">Paste the questions here</label>
+                {{ form.text }}
+                {% for error in form.text.errors %}<p class="text-red-700 dark:text-red-400" role="alert">{{ error }}</p>{% endfor %}
+            </div>
+            <div class="flex flex-col gap-2 leading-relaxed lg:w-72 shrink-0">
+                <h2 class="font-semibold text-font-important-light dark:text-font-important-dark">How to write them</h2>
+                <ul class="flex flex-col gap-1">
+                    <li><b class="font-mono">Q:</b> starts a question</li>
+                    <li><b class="font-mono">*</b> the one correct choice</li>
+                    <li><b class="font-mono">-</b> a wrong choice (at least one)</li>
+                    <li><b class="font-mono">E:</b> an explanation, shown with the answers (optional)</li>
+                </ul>
+                <p>One per line. Leave an empty line between questions.</p>
+                <pre class="bg-base-50 border border-base-200 font-mono overflow-x-auto p-3 rounded-default text-xs dark:bg-base-800 dark:border-base-700">{{ example }}</pre>
+            </div>
+        </div>
+        <label class="flex gap-2 items-center">{{ form.replace }} <span><span class="font-semibold text-font-important-light dark:text-font-important-dark">{{ form.replace.label }}</span> instead of adding to them.{% if n_existing %} This deletes the {{ n_existing }} existing question{{ n_existing|pluralize }}{% if n_attempts %} and the answers students gave to them{% endif %}.{% endif %}</span></label>
+        <div class="flex flex-col gap-3 items-center lg:flex-row">
+            {% if ready %}
+                {% component "unfold/components/button.html" with submit=1 name="_check" value="1" variant="default" class="w-full lg:w-auto" %}Check again{% endcomponent %}
+                {% component "unfold/components/button.html" with submit=1 name="_import" value="1" class="w-full lg:w-auto" %}Import {{ preview|length }} question{{ preview|length|pluralize }}{% endcomponent %}
+            {% else %}
+                {% component "unfold/components/button.html" with submit=1 name="_check" value="1" class="w-full lg:w-auto" %}Check questions{% endcomponent %}
+            {% endif %}
+            {% component "unfold/components/button.html" with href=back_url variant="ghost" class="w-full lg:w-auto" %}Cancel{% endcomponent %}
+        </div>
+    </form>
+
+    {% if ready %}
+        <div class="flex flex-col gap-3">
+            <h2 class="font-semibold text-font-important-light dark:text-font-important-dark">What will be imported</h2>
+            {% for item in preview %}
+                <div class="border border-base-200 flex flex-col gap-2 p-4 rounded-default dark:border-base-800">
+                    <p class="font-semibold text-font-important-light dark:text-font-important-dark">{{ forloop.counter }}. {{ item.text }}
+                        {% if item.duplicate %}{% include "unfold/helpers/label.html" with type="warning" text="Already in this quiz" size="md" class="ml-2" %}{% endif %}</p>
+                    <ul class="flex flex-col gap-1">
+                        {% for text, correct in item.choices %}
+                            <li class="flex gap-2 items-center{% if correct %} font-semibold text-green-700 dark:text-green-400{% endif %}">
+                                <span class="material-symbols-outlined md-18" aria-hidden="true">{% if correct %}check_circle{% else %}radio_button_unchecked{% endif %}</span>
+                                <span>{{ text }}{% if correct %} (correct answer){% endif %}</span>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                    {% if item.explanation %}<p class="text-subtle">Explanation: {{ item.explanation }}</p>{% endif %}
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+</div>
+{% endblock %}

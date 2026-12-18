@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+db.sqlite3*
+.secret_key
+staticfiles/
+.admin_password
+.env
+backups/
+.github/modernize/

@@ -1,0 +1,66 @@
+# Zenox Academy quiz: Postgres + the Django app.
+#
+#   cp .env.example .env      (then set the three secrets in it)
+#   docker compose up -d --build
+#
+# Everything is configured from .env. Compose refuses to start if a required
+# secret is missing, rather than fall back to an insecure default.
+name: zenox-quiz
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-zenox}
+      POSTGRES_USER: ${POSTGRES_USER:-zenox}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env first)}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${HOST_PORT:-8000}:8000"
+    environment:
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env (copy .env.example to .env first)}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-*}
+      DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
+      DJANGO_TRUST_PROXY: ${DJANGO_TRUST_PROXY:-0}
+      DJANGO_HTTPS_ONLY: ${DJANGO_HTTPS_ONLY:-0}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-zenox}
+      POSTGRES_USER: ${POSTGRES_USER:-zenox}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env first)}
+      DJANGO_SUPERUSER_USERNAME: ${DJANGO_SUPERUSER_USERNAME:-admin}
+      DJANGO_SUPERUSER_EMAIL: ${DJANGO_SUPERUSER_EMAIL:-}
+      DJANGO_SUPERUSER_PASSWORD: ${DJANGO_SUPERUSER_PASSWORD:-}
+      SEED_WORKSHOP: ${SEED_WORKSHOP:-0}
+      SEED_DEMO: ${SEED_DEMO:-0}
+      SEED_START: ${SEED_START:-}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-}
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-16}
+      GUNICORN_ACCESS_LOG: ${GUNICORN_ACCESS_LOG:-0}
+      PASSWORD_HASH_CONCURRENCY: ${PASSWORD_HASH_CONCURRENCY:-2}
+      LEADERBOARD_CACHE_SECONDS: ${LEADERBOARD_CACHE_SECONDS:-2}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/login/', timeout=4).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  pgdata:

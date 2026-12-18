@@ -1,0 +1,60 @@
+{% extends "quiz/base.html" %}
+{% load static quiz_extras %}
+{% block title %}{% if workshop.name %}{{ workshop.name }} leaderboard{% else %}Leaderboard{% endif %}{% endblock %}
+{% block wrap_class %}narrow{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <header class="stack">
+    {% if workshop.slug %}<p class="day-label"><a href="{% url 'workshop_detail' workshop.slug %}">{{ workshop.name }}</a></p>{% endif %}
+    <h1 class="h-board">Workshop leaderboard</h1>
+    <p class="muted">Ranked by total score across every quiz in the workshop. On the same score, the lower total time is ahead. The same score and time share a place.</p>
+    {% if quizzes %}
+    <details class="more">
+      <summary>Leaderboard and answers for each quiz</summary>
+      <ul class="link-rows">
+        {% for quiz in quizzes %}
+        <li>{% if quiz.status == 'upcoming' %}<span class="off"><span class="t">Day {{ quiz.day }}, {{ quiz.title }}<span class="when">Opens {{ quiz.opens_at|date:"D j M \a\t g:i A" }}</span></span></span>{% else %}<a href="{% url 'quiz_leaderboard' quiz.pk %}"><span class="t">Day {{ quiz.day }}, {{ quiz.title }}{% if quiz.status == 'live' %}<span class="when">Live now</span>{% endif %}</span>{% include "quiz/icons/chevron.html" %}</a>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    {% if other_workshops %}
+    <details class="more">
+      <summary>Switch workshop</summary>
+      <ul class="link-rows">
+        {% for w in other_workshops %}{% if w.slug %}
+        <li><a href="{% url 'workshop_leaderboard' w.slug %}"><span class="t">{{ w.name }}<span class="when">Workshop leaderboard</span></span>{% include "quiz/icons/chevron.html" %}</a></li>
+        {% endif %}{% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </header>
+
+  <div data-live class="stack">
+    {% if rows %}
+    {% if user.is_authenticated %}{% for r in rows %}{% if r.user_id == user.id %}{% firstof r.rank forloop.counter as my_rank %}
+    <p class="my-place"><span>You are <b class="num">#{{ my_rank }}</b>{% if r.tied %} (tied){% endif %} of <span class="num">{{ rows|length }}</span> with <b class="num">{{ r.score }}</b> point{{ r.score|pluralize }} from <span class="num">{{ r.quizzes }}</span> quiz{{ r.quizzes|pluralize:"zes" }}</span>{% if forloop.counter > 8 %}<a href="#me">Go to your row</a>{% endif %}</p>
+    {% endif %}{% endfor %}{% endif %}
+    <div class="card board-card" data-live-summary="{{ rows|length }} student{{ rows|length|pluralize }} ranked.">
+      <table class="board">
+        <caption class="sr-only">{% if workshop.name %}{{ workshop.name }} leaderboard{% else %}Workshop leaderboard{% endif %}</caption>
+        <thead><tr><th scope="col"><span aria-hidden="true">#</span><span class="sr-only">Rank</span></th><th scope="col">Student</th><th scope="col" class="r hide-sm">Quizzes</th><th scope="col" class="r">Score</th><th scope="col" class="r">Total time</th></tr></thead>
+        <tbody>
+          {% for r in rows %}{% firstof r.rank forloop.counter as rank_s %}{% with rank=rank_s|add:0 %}
+          <tr class="{% if rank <= 3 %}top{% endif %}{% if r.user_id == user.id %} me{% endif %}"{% if r.user_id == user.id %} id="me"{% endif %}>
+            <td class="rank"><span>{{ rank }}</span>{% if r.tied %}<i class="tie" aria-hidden="true">=</i><span class="sr-only">, tied</span>{% endif %}</td>
+            <td class="name"><bdi>{{ r.name }}</bdi>{% if r.user_id == user.id %}<span class="you">You</span>{% endif %}</td>
+            <td class="time r hide-sm">{{ r.quizzes }}</td>
+            <td class="pts r">{{ r.score }}</td>
+            <td class="time r">{{ r.duration_ms|duration }}</td>
+          </tr>
+          {% endwith %}{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="empty"><img src="{% static 'quiz/zenox-mark.webp' %}" alt="" width="144" height="140"><span>No submissions yet. {% if workshop %}Standings appear after the first quiz.{% else %}No workshop is open yet.{% endif %}</span></p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

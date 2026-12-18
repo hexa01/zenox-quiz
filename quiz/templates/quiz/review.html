@@ -1,0 +1,76 @@
+{% extends "quiz/base.html" %}
+{% load quiz_extras %}
+{% block title %}{{ quiz.title }} answers{% endblock %}
+{% block wrap_class %}narrow{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <header class="stack">
+    {% include "quiz/_context.html" %}
+    <h1>{{ quiz.title }}</h1>
+  </header>
+
+  {% if attempt %}
+  <section class="card dark" aria-label="Your result">
+    <dl class="stats end">
+      <div class="stat"><dt class="k">Your score</dt><dd class="score-big">{{ attempt.score }}<small>/{{ attempt.max_score }}</small></dd></div>
+      <div class="stat"><dt class="k">Your time</dt><dd class="v">{{ attempt.duration_ms|duration }}</dd></div>
+      {% if rank %}<div class="stat"><dt class="k">Rank{% if not quiz.is_closed %} so far{% endif %}</dt><dd class="v">#{{ rank }}{% if rank_tied %}<small>, tied</small>{% endif %}</dd></div>{% endif %}
+    </dl>
+    <div class="row mt">
+      <a class="btn btn-primary btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}{% if rank and rank > 8 %}#me{% endif %}">{% if quiz.is_closed %}Leaderboard{% else %}Live leaderboard{% endif %}</a>
+      {% if quiz.workshop.slug %}<a class="btn btn-ghost btn-lg" href="{% url 'workshop_detail' quiz.workshop.slug %}">Back to the workshop</a>{% endif %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if not revealed %}
+  <section class="card flat stack" aria-labelledby="locked-title">
+    <h2 id="locked-title">Answers unlock when the quiz closes</h2>
+    <p class="muted" id="unlock-label">So nobody still working gets a head start. Correct answers and explanations appear here for everyone in</p>
+    <div class="big-clock" role="timer" aria-labelledby="unlock-label" data-countdown="{{ quiz.closes_ms }}" data-on-zero="reload"></div>
+  </section>
+  {% else %}
+  <section class="stack" aria-labelledby="answers-title">
+    <div class="row between">
+      <h2 id="answers-title">Correct answers</h2>
+      {% if not attempt %}<a class="btn btn-ghost btn-sm" href="{% url 'quiz_leaderboard' quiz.pk %}">Leaderboard</a>{% endif %}
+    </div>
+    {% if not quiz.is_closed %}<p class="notice">Staff preview: students can't see this until the quiz closes.</p>{% endif %}
+    {% if attempt and questions|length > 4 %}
+    <nav class="qmap" aria-label="Your answers, question by question">
+      <ol>
+        {% for item in questions %}<li><a class="{% if item.got_it %}ok{% elif item.answered %}no{% else %}none{% endif %}" href="#rq{{ forloop.counter }}"><span class="num">{{ forloop.counter }}</span>{% if item.got_it %}{% include "quiz/icons/check.html" %}<span class="sr-only">, correct</span>{% elif item.answered %}{% include "quiz/icons/x.html" %}<span class="sr-only">, wrong</span>{% else %}{% include "quiz/icons/minus.html" %}<span class="sr-only">, not answered</span>{% endif %}</a></li>{% endfor %}
+      </ol>
+    </nav>
+    {% endif %}
+    <p class="small muted">Each percentage is the share of the students who answered that question and picked that choice.</p>
+    {% for item in questions %}
+    <article class="card flat question" aria-labelledby="rq{{ forloop.counter }}">
+      <div class="row between">
+        <span class="qn">Question {{ forloop.counter }} of {{ questions|length }}</span>
+        {% if attempt %}
+          {% if item.got_it %}<span class="verdict ok">{% include "quiz/icons/check.html" %}You got it</span>
+          {% elif item.answered %}<span class="verdict no">{% include "quiz/icons/x.html" %}Not quite</span>
+          {% else %}<span class="verdict skip">{% include "quiz/icons/minus.html" %}Not answered</span>{% endif %}
+        {% endif %}
+      </div>
+      <h3 class="qt" id="rq{{ forloop.counter }}">{{ item.q.text }}</h3>
+      <ul class="choices">
+        {% for row in item.choices %}
+        <li class="key-choice {% if row.c.is_correct %}correct{% elif row.picked %}wrong{% endif %}">
+          <i class="bar" style="width:{{ row.pct }}%" aria-hidden="true"></i>
+          <span class="kc-text">{{ row.c.text }}
+            {% if row.c.is_correct %}<span class="tag">{% include "quiz/icons/check.html" %}{% if row.picked %}Correct answer, your pick{% else %}Correct answer{% endif %}</span>
+            {% elif row.picked %}<span class="tag">{% include "quiz/icons/x.html" %}Your pick</span>{% endif %}
+          </span>
+          <span class="pct">{{ row.pct }}%<span class="sr-only"> of answers</span></span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if item.q.explanation %}<p class="explain">{{ item.q.explanation|linebreaksbr }}</p>{% endif %}
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

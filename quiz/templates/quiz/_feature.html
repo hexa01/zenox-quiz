@@ -1,0 +1,65 @@
+{% comment %}
+The navy panel for one live or upcoming quiz.
+Needs: quiz. Optional: attempt, entry_state (see Quiz.entry_state_for; empty means
+no entry window), show_workshop (name the workshop), board_url (workshop
+leaderboard, shown beside an upcoming quiz).
+{% endcomment %}
+{% url 'quiz_enter' quiz.pk as enter_url %}
+{% with es=entry_state|default:"not_required" live=quiz.is_live %}
+<section class="feature" aria-labelledby="feature-title-{{ quiz.pk }}">
+  <div>
+    <p class="what">{% if show_workshop and quiz.workshop.name %}{{ quiz.workshop.name }}, day {{ quiz.day }}: {% else %}Day {{ quiz.day }}: {% endif %}{% if attempt and live %}quiz is live{% elif es == 'missed' %}entry is over{% elif es == 'can_enter' %}entry is open{% elif es == 'entered' and not live %}{% include "quiz/icons/check.html" %}you're in{% elif live %}quiz is live{% else %}next up{% endif %}</p>
+    <h2 id="feature-title-{{ quiz.pk }}">{{ quiz.title }}</h2>
+    <p class="muted small sub">{% if quiz.n_questions %}{{ quiz.n_questions }} question{{ quiz.n_questions|pluralize }}, {% endif %}{{ quiz.time_limit_minutes }} minute{{ quiz.time_limit_minutes|pluralize }} on your timer{% if not live %}, {% if quiz.requires_entry %}quiz starts{% else %}opens{% endif %} {{ quiz.opens_at|date:"D j M \a\t g:i A" }}{% endif %}</p>
+    {% if es != 'not_required' and not attempt %}<p class="entry-msg">{% include "quiz/_entry_msg.html" with entry_state=es %}</p>{% endif %}
+  </div>
+  <div class="clockbox">
+    {% if attempt and live %}
+      <div class="k" id="feature-clock-label-{{ quiz.pk }}">Closes in</div>
+      <div class="big-clock" role="timer" aria-labelledby="feature-clock-label-{{ quiz.pk }}" data-countdown="{{ quiz.closes_ms }}" data-on-zero="reload"></div>
+    {% elif es == 'entry_upcoming' %}
+      <div class="k" id="feature-clock-label-{{ quiz.pk }}">Entry opens in</div>
+      <div class="big-clock" role="timer" aria-labelledby="feature-clock-label-{{ quiz.pk }}" data-countdown="{{ quiz.entry_opens_ms }}" data-on-zero="reload"></div>
+    {% elif es == 'can_enter' %}
+      <div class="k" id="feature-clock-label-{{ quiz.pk }}">Entry closes in</div>
+      <div class="big-clock" role="timer" aria-labelledby="feature-clock-label-{{ quiz.pk }}" data-countdown="{{ quiz.entry_closes_ms }}" data-on-zero="reload"></div>
+    {% else %}
+      <div class="k" id="feature-clock-label-{{ quiz.pk }}">{% if live %}Closes in{% elif quiz.requires_entry %}Quiz starts in{% else %}Opens in{% endif %}</div>
+      <div class="big-clock" role="timer" aria-labelledby="feature-clock-label-{{ quiz.pk }}" data-countdown="{% if live %}{{ quiz.closes_ms }}{% else %}{{ quiz.opens_ms }}{% endif %}" data-on-zero="reload"></div>
+    {% endif %}
+  </div>
+  <div class="actions row">
+    {% if live and attempt and attempt.is_submitted %}
+      <a class="btn btn-primary btn-lg" href="{% url 'quiz_review' quiz.pk %}">See your result</a>
+      <a class="btn btn-ghost btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">Live leaderboard</a>
+    {% elif live and attempt %}
+      <a class="btn btn-primary btn-lg" href="{% url 'quiz_take' quiz.pk %}">Continue quiz</a>
+    {% elif es == 'missed' %}
+      {% if live %}<a class="btn btn-primary btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">Live leaderboard</a>{% endif %}
+      <a class="btn btn-ghost btn-lg" href="{% url 'quiz_detail' quiz.pk %}">Quiz details</a>
+    {% elif not user.is_authenticated %}
+      {% if es == 'can_enter' %}
+        <a class="btn btn-primary btn-lg" href="{% url 'signup' %}?next={% url 'quiz_detail' quiz.pk %}">Sign up to enter</a>
+        <a class="btn btn-ghost btn-lg" href="{% url 'login' %}?next={% url 'quiz_detail' quiz.pk %}">Log in</a>
+      {% elif live %}
+        <a class="btn btn-primary btn-lg" href="{% url 'signup' %}?next={% url 'quiz_detail' quiz.pk %}">Sign up to play</a>
+        <a class="btn btn-ghost btn-lg" href="{% url 'login' %}?next={% url 'quiz_detail' quiz.pk %}">Log in</a>
+      {% else %}
+        <a class="btn btn-primary btn-lg" href="{% url 'signup' %}?next={% url 'quiz_detail' quiz.pk %}">Create your account</a>
+        <a class="btn btn-ghost btn-lg" href="{% url 'login' %}?next={% url 'quiz_detail' quiz.pk %}">Log in</a>
+      {% endif %}
+    {% elif es == 'can_enter' and live %}
+      <a class="btn btn-primary btn-lg" href="{% url 'quiz_detail' quiz.pk %}">Enter and start quiz</a>
+      <a class="btn btn-ghost btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">Live leaderboard</a>
+    {% elif es == 'can_enter' and enter_url %}
+      <form method="post" action="{{ enter_url }}">{% csrf_token %}<button class="btn btn-primary btn-lg" type="submit" data-busy-label="Entering…">Enter quiz</button></form>
+    {% elif live %}
+      <a class="btn btn-primary btn-lg" href="{% url 'quiz_detail' quiz.pk %}">Start quiz</a>
+      <a class="btn btn-ghost btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">Live leaderboard</a>
+    {% elif es == 'not_required' %}
+      <a class="btn btn-primary btn-lg" href="{% url 'quiz_detail' quiz.pk %}">Quiz details</a>
+    {% endif %}
+    {% if not live and board_url %}<a class="btn btn-ghost btn-lg" href="{{ board_url }}">Workshop leaderboard</a>{% endif %}
+  </div>
+</section>
+{% endwith %}

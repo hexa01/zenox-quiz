@@ -1,0 +1,186 @@
+{% extends "admin/index.html" %}
+{% load unfold %}
+{% comment %}The organiser's landing page. Data: quiz.admin_site.today().{% endcomment %}
+
+{% block extrahead %}{{ block.super }}
+    {# Live counts: reload quietly while a quiz is open. Nothing on this page is typed into. #}
+    {% if today.live or today.entering %}<meta http-equiv="refresh" content="20">{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="flex flex-col gap-6">
+    {% for quiz in today.live %}
+        {% url "admin:quiz_quiz_change" quiz.pk as edit_url %}
+        {% url "admin:quiz_quiz_leaderboard_detail" quiz.pk as board_url %}
+        {% url "admin:quiz_quiz_close_now_detail" quiz.pk as close_url %}
+        <section class="border-2 border-green-500 flex flex-col gap-4 p-6 rounded-default bg-green-100 dark:bg-green-500/20" aria-label="Live quiz">
+            <div class="flex flex-col gap-4 lg:flex-row lg:items-center">
+                <div class="flex flex-col gap-1 grow min-w-0">
+                    <div class="flex gap-2 items-center text-green-700 dark:text-green-400">
+                        <span class="material-symbols-outlined" aria-hidden="true">sensors</span>
+                        <span class="font-semibold uppercase text-xs">Live now · {{ quiz.workshop.name }} · Day {{ quiz.day }}</span>
+                    </div>
+                    <h2 class="font-semibold text-2xl text-font-important-light tracking-tight dark:text-font-important-dark">{{ quiz.title }}</h2>
+                    <p class="text-font-important-light dark:text-font-important-dark" role="status">
+                        <b>{{ quiz.n_started }}</b> started · <b>{{ quiz.n_submitted }}</b> submitted · <b>{{ quiz.n_working }}</b> still answering.
+                        Closes by itself at {{ quiz.closes_at|date:"H:i" }} ({{ quiz.time_left }} left).
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-2 items-center">
+                    {% component "unfold/components/button.html" with href=board_url icon="leaderboard" size="md" extra_attrs='target="_blank"' %}Leaderboard{% endcomponent %}
+                    {% component "unfold/components/button.html" with href=edit_url variant="default" size="md" %}Edit{% endcomponent %}
+                    {% component "unfold/components/button.html" with href=close_url|add:"?next=/admin/" variant="default" icon="stop" size="md" %}Close now{% endcomponent %}
+                </div>
+            </div>
+        </section>
+    {% endfor %}
+
+    {% for quiz in today.entering %}
+        {% url "admin:quiz_quiz_change" quiz.pk as edit_url %}
+        {% url "admin:quiz_quiz_close_entry_detail" quiz.pk as close_entry_url %}
+        {% url "admin:quiz_quiz_entries_detail" quiz.pk as entries_url %}
+        <section class="border-2 border-blue-500 flex flex-col gap-4 p-6 rounded-default bg-blue-100 dark:bg-blue-500/20" aria-label="Entry open">
+            <div class="flex flex-col gap-4 lg:flex-row lg:items-center">
+                <div class="flex flex-col gap-1 grow min-w-0">
+                    <div class="flex gap-2 items-center text-blue-700 dark:text-blue-400">
+                        <span class="material-symbols-outlined" aria-hidden="true">how_to_reg</span>
+                        <span class="font-semibold uppercase text-xs">Entry open now · {{ quiz.workshop.name }} · Day {{ quiz.day }}</span>
+                    </div>
+                    <h2 class="font-semibold text-2xl text-font-important-light tracking-tight dark:text-font-important-dark">{{ quiz.title }}</h2>
+                    <p class="text-font-important-light dark:text-font-important-dark" role="status">
+                        <b>{{ quiz.n_entered }}</b> student{{ quiz.n_entered|pluralize }} entered.
+                        Entry closes by itself at {{ quiz.entry_closes_at|date:"H:i" }} ({{ quiz.entry_left }} left).
+                        {% if quiz.state != "live" %}The quiz opens at {{ quiz.opens_at|date:"H:i" }}.{% endif %}
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-2 items-center">
+                    {% component "unfold/components/button.html" with href=entries_url icon="how_to_reg" size="md" %}Who entered{% endcomponent %}
+                    {% component "unfold/components/button.html" with href=edit_url variant="default" size="md" %}Edit{% endcomponent %}
+                    {% component "unfold/components/button.html" with href=close_entry_url|add:"?next=/admin/" variant="default" icon="person_off" size="md" %}Close entry now{% endcomponent %}
+                </div>
+            </div>
+        </section>
+    {% endfor %}
+
+    {% for workshop in today.workshops %}
+        {% url "admin:quiz_workshop_change" workshop.pk as workshop_url %}
+        {% url "admin:quiz_workshop_standings_detail" workshop.pk as standings_url %}
+        {% url "admin:quiz_workshop_export_detail" workshop.pk as csv_url %}
+        <section class="bg-white border border-base-200 rounded-default shadow-xs dark:bg-base-900 dark:border-base-800">
+            <div class="border-b border-base-200 flex flex-col gap-2 px-4 py-3 dark:border-base-800 lg:flex-row lg:items-center">
+                <div class="grow min-w-0">
+                    <h2 class="font-semibold text-[15px] text-font-important-light dark:text-font-important-dark">{{ workshop.name }}</h2>
+                    <p class="text-subtle">Starts {{ workshop.starts_on|date:"D j M Y" }} · {{ workshop.quiz_rows|length }} quiz{{ workshop.quiz_rows|length|pluralize:"zes" }}</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    {% component "unfold/components/button.html" with href=standings_url variant="default" size="sm" icon="leaderboard" extra_attrs='target="_blank"' %}Standings{% endcomponent %}
+                    {% component "unfold/components/button.html" with href=csv_url variant="default" size="sm" icon="download" %}Results (CSV){% endcomponent %}
+                    {% component "unfold/components/button.html" with href=workshop_url variant="default" size="sm" icon="edit" %}Edit workshop{% endcomponent %}
+                </div>
+            </div>
+            {% if workshop.quiz_rows %}
+            <div class="overflow-x-auto">
+                <table class="w-full">
+                    <thead>
+                        <tr class="bg-base-50 dark:bg-white/[.02]">
+                            <th class="font-semibold px-4 py-2 text-left whitespace-nowrap">Quiz</th>
+                            <th class="font-semibold px-3 py-2 text-left whitespace-nowrap">Status</th>
+                            <th class="font-semibold px-3 py-2 text-left whitespace-nowrap">When (Nepal time)</th>
+                            <th class="font-semibold px-3 py-2 text-left whitespace-nowrap">Questions</th>
+                            <th class="font-semibold px-3 py-2 text-left whitespace-nowrap">Students</th>
+                            <th class="font-semibold px-4 py-2 text-left whitespace-nowrap">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for quiz in workshop.quiz_rows %}
+                        {% url "admin:quiz_quiz_change" quiz.pk as edit_url %}
+                        {% url "admin:quiz_quiz_open_now_detail" quiz.pk as open_url %}
+                        {% url "admin:quiz_quiz_close_now_detail" quiz.pk as close_url %}
+                        {% url "admin:quiz_quiz_leaderboard_detail" quiz.pk as board_url %}
+                        {% url "admin:quiz_quiz_answers_detail" quiz.pk as answers_url %}
+                        {% url "admin:quiz_quiz_import_detail" quiz.pk as import_url %}
+                        {% url "admin:quiz_quiz_open_entry_detail" quiz.pk as open_entry_url %}
+                        {% url "admin:quiz_quiz_close_entry_detail" quiz.pk as close_entry_url %}
+                        <tr>
+                            <td class="border-t border-base-200 px-4 py-2 dark:border-base-800" style="min-width: 13rem">
+                                <a href="{{ edit_url }}" class="font-semibold text-font-important-light dark:text-font-important-dark">Day {{ quiz.day }} · {{ quiz.title }}</a>
+                            </td>
+                            <td class="border-t border-base-200 px-3 py-2 dark:border-base-800">
+                                {% if quiz.state == "live" %}{% include "unfold/helpers/label.html" with type="success" text="Live" %}
+                                {% elif quiz.state == "upcoming" %}{% include "unfold/helpers/label.html" with type="info" text="Upcoming" %}
+                                {% elif quiz.state == "draft" %}{% include "unfold/helpers/label.html" with type="warning" text="Draft" %}
+                                {% else %}{% include "unfold/helpers/label.html" with text="Closed" %}{% endif %}
+                            </td>
+                            <td class="border-t border-base-200 px-3 py-2 whitespace-nowrap dark:border-base-800">
+                                <div>Quiz {{ quiz.opens_at|date:"D j M, H:i" }} to {{ quiz.closes_at|date:"H:i" }}</div>
+                                {% if quiz.entry_state != "none" %}
+                                    <div class="text-subtle">Entry {{ quiz.entry_opens_at|date:"H:i" }} to {{ quiz.entry_closes_at|date:"H:i" }}
+                                        {% if quiz.entry_state == "open" %}{% include "unfold/helpers/label.html" with type="info" text="Entry open" size="md" class="ml-1" %}
+                                        {% elif quiz.entry_state == "closed" %}(closed){% endif %}</div>
+                                {% endif %}
+                            </td>
+                            <td class="border-t border-base-200 px-3 py-2 whitespace-nowrap dark:border-base-800">
+                                {% if not quiz.n_questions %}<span class="font-semibold text-red-700 dark:text-red-400">None yet</span>
+                                {% elif quiz.n_broken %}{{ quiz.n_questions }} · <a href="{{ edit_url }}" class="font-semibold text-red-700 underline dark:text-red-400">{{ quiz.n_broken }} need{{ quiz.n_broken|pluralize:"s," }} fixing</a>
+                                {% else %}{{ quiz.n_questions }}{% endif %}
+                            </td>
+                            <td class="border-t border-base-200 px-3 py-2 whitespace-nowrap dark:border-base-800">{% if quiz.entry_state != "none" %}{{ quiz.n_entered }} entered{% if quiz.n_started %} · {% endif %}{% endif %}{% if quiz.n_started %}{{ quiz.n_started }} started · {{ quiz.n_submitted }} submitted{% elif quiz.entry_state == "none" %}–{% endif %}</td>
+                            <td class="border-t border-base-200 px-4 py-2 dark:border-base-800">
+                                <div class="flex gap-1 items-center whitespace-nowrap">
+                                    {% if quiz.state == "live" %}
+                                        {% component "unfold/components/button.html" with href=board_url size="sm" extra_attrs='target="_blank"' %}Leaderboard{% endcomponent %}
+                                        {% component "unfold/components/button.html" with href=close_url|add:"?next=/admin/" variant="default" size="sm" %}Close now{% endcomponent %}
+                                    {% elif quiz.state == "closed" %}
+                                        {% component "unfold/components/button.html" with href=answers_url variant="default" size="sm" extra_attrs='target="_blank"' %}Answers{% endcomponent %}
+                                        {% component "unfold/components/button.html" with href=board_url variant="default" size="sm" extra_attrs='target="_blank"' %}Leaderboard{% endcomponent %}
+                                    {% else %}
+                                        {% if quiz.entry_state == "open" %}
+                                            {% component "unfold/components/button.html" with href=close_entry_url|add:"?next=/admin/" variant="default" size="sm" %}Close entry{% endcomponent %}
+                                        {% elif quiz.entry_state != "none" and quiz.n_entered == 0 %}
+                                            <form method="post" action="{{ open_entry_url }}" class="flex">
+                                                {% csrf_token %}<input type="hidden" name="next" value="{% url 'admin:index' %}">
+                                                {% component "unfold/components/button.html" with submit=1 variant="default" size="sm" %}Open entry now{% endcomponent %}
+                                            </form>
+                                        {% endif %}
+                                        {% if quiz.can_open %}
+                                            <form method="post" action="{{ open_url }}" class="flex">
+                                                {% csrf_token %}<input type="hidden" name="next" value="{% url 'admin:index' %}">
+                                                {% if quiz.is_next %}
+                                                    {% component "unfold/components/button.html" with submit=1 size="sm" %}Open now{% endcomponent %}
+                                                {% else %}
+                                                    {% component "unfold/components/button.html" with submit=1 variant="default" size="sm" %}Open now{% endcomponent %}
+                                                {% endif %}
+                                            </form>
+                                        {% endif %}
+                                        {% if not quiz.n_questions %}{% component "unfold/components/button.html" with href=import_url variant="default" size="sm" %}Import questions{% endcomponent %}{% endif %}
+                                    {% endif %}
+                                    {% component "unfold/components/button.html" with href=edit_url variant="ghost" size="sm" %}Edit{% endcomponent %}
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+                <p class="px-4 py-3">No quizzes yet. <a href="{{ workshop_url }}" class="font-medium text-primary-600 underline dark:text-primary-500">Add them on the workshop page.</a></p>
+            {% endif %}
+        </section>
+    {% empty %}
+        <section class="bg-white border border-base-200 flex flex-col gap-3 items-start p-6 rounded-default dark:bg-base-900 dark:border-base-800">
+            <h2 class="font-semibold text-[15px] text-font-important-light dark:text-font-important-dark">No active workshop</h2>
+            <p>Students see nothing until a workshop is active. Create one, or make a hidden one active.</p>
+            {% url "admin:quiz_workshop_add" as add_url %}
+            {% component "unfold/components/button.html" with href=add_url icon="add" %}Create a workshop{% endcomponent %}
+        </section>
+    {% endfor %}
+
+    <p class="text-subtle">
+        {% if today.hidden %}{{ today.hidden }} hidden workshop{{ today.hidden|pluralize }} {{ today.hidden|pluralize:"is,are" }} not shown here. {% endif %}
+        <a href="{% url 'admin:quiz_workshop_changelist' %}" class="font-medium text-primary-600 underline dark:text-primary-500">All workshops</a> ·
+        <a href="{% url 'admin:quiz_workshop_add' %}" class="font-medium text-primary-600 underline dark:text-primary-500">New workshop</a>
+    </p>
+
+    {% include "unfold/helpers/app_list_default.html" with show_changelinks=True %}
+</div>
+{% endblock %}

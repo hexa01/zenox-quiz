@@ -1,0 +1,18 @@
+{% extends "quiz/base.html" %}
+{% load static %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<div class="auth card stack">
+  <img class="brandmark" src="{% static 'quiz/zenox-mark.webp' %}" alt="" width="144" height="140">
+  <h1 class="h2">Log in</h1>
+  <p class="muted small">Use the email and password you signed up with.</p>
+  <form method="post" class="stack" novalidate>
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
+    {% for e in form.non_field_errors %}<p class="notice error" role="alert">{{ e }}</p>{% endfor %}
+    {% include "registration/_fields.html" %}
+    <button class="btn btn-primary btn-lg btn-block" type="submit" data-busy-label="Logging in…">Log in</button>
+  </form>
+  <p class="small muted">New here? <a class="accent" href="{% url 'signup' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Create an account</a></p>
+</div>
+{% endblock %}

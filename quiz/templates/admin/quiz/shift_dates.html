@@ -1,0 +1,40 @@
+{% extends "admin/base_site.html" %}
+{% load unfold %}
+{% block content %}
+{% include "admin/quiz/_back.html" with back_label="Back to the workshop" %}
+<h1 class="font-semibold mb-4 text-2xl text-font-important-light tracking-tight dark:text-font-important-dark">{{ title }}</h1>
+<div class="border border-base-200 max-w-3xl rounded-default shadow-xs dark:border-base-800">
+    <div class="flex flex-col gap-3 leading-relaxed p-4">
+        {% if quizzes %}
+            <p class="text-font-important-light dark:text-font-important-dark">Choose the date of the first quiz. The others move by the same number of days, so the gaps between them and the times of day stay as they are.</p>
+            {% if kept %}<p>{{ kept }} quiz{{ kept|pluralize:"zes" }} that students have already taken will not be moved.</p>{% endif %}
+            <div class="overflow-x-auto">
+                <table class="w-full">
+                    <thead><tr><th class="font-semibold py-2 text-left">Quiz</th><th class="font-semibold py-2 text-left">Opens now on (Nepal time)</th></tr></thead>
+                    <tbody>
+                    {% for quiz in quizzes %}
+                        <tr><td class="border-t border-base-200 py-2 dark:border-base-800">Day {{ quiz.day }} · {{ quiz.title }}</td><td class="border-t border-base-200 py-2 dark:border-base-800">{{ quiz.opens_at|date:"D j M Y, H:i" }}</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="text-font-important-light dark:text-font-important-dark">There is nothing to move: this workshop has no quizzes that are still untaken.</p>
+        {% endif %}
+    </div>
+    {% if quizzes %}
+    <form method="post" class="border-t border-base-200 px-4 py-3 dark:border-base-800">
+        {% csrf_token %}
+        <div class="flex flex-col gap-2 mb-4 max-w-sm">
+            <label for="{{ form.first_date.id_for_label }}" class="font-semibold text-font-important-light dark:text-font-important-dark">{{ form.first_date.label }}</label>
+            {{ form.first_date }}
+            {% for error in form.first_date.errors %}<p class="text-red-700 dark:text-red-400" role="alert">{{ error }}</p>{% endfor %}
+        </div>
+        <div class="flex flex-col gap-3 items-center w-full lg:flex-row">
+            {% component "unfold/components/button.html" with href=back_url variant="default" class="w-full lg:w-auto" %}Cancel{% endcomponent %}
+            {% component "unfold/components/button.html" with submit=1 class="w-full lg:ml-auto lg:w-auto" %}Move the dates{% endcomponent %}
+        </div>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}

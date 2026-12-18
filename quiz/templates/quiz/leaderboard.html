@@ -1,0 +1,54 @@
+{% extends "quiz/base.html" %}
+{% load static quiz_extras %}
+{% block title %}{{ quiz.title }} leaderboard{% endblock %}
+{% block wrap_class %}narrow{% endblock %}
+{% block content %}
+{% url 'overall_leaderboard' as overall_url %}
+{% url 'workshop_leaderboard' quiz.workshop.slug as workshop_board_url %}
+<div class="stack-lg">
+  <header class="stack">
+    {% include "quiz/_context.html" %}
+    <h1 class="h-board">{{ quiz.title }} leaderboard</h1>
+    <p class="muted">Ranked by score. On the same score, the faster time is ahead. The same score and time share a place.</p>
+    <div class="row">
+      {% if quiz.is_closed %}<a class="btn btn-primary btn-sm" href="{% url 'quiz_review' quiz.pk %}">See answers</a>{% endif %}
+      <a class="btn btn-ghost btn-sm" href="{{ workshop_board_url|default:overall_url }}">Workshop leaderboard</a>
+    </div>
+  </header>
+
+  <div data-live class="stack">
+    <dl class="stats" data-live-summary="{{ rows|length }} submitted{% if quiz.status == 'live' %}, {{ in_progress }} still working{% endif %}.">
+      {% if quiz.requires_entry and n_entered is not None %}<div class="stat"><dt class="k">Entered</dt><dd class="v">{{ n_entered }}</dd></div>{% endif %}
+      <div class="stat"><dt class="k">Submitted</dt><dd class="v">{{ rows|length }}</dd></div>
+      {% if quiz.status == 'live' %}
+      <div class="stat"><dt class="k">Still working</dt><dd class="v">{{ in_progress }}</dd></div>
+      {% endif %}
+    </dl>
+
+    {% if rows %}
+    {% if user.is_authenticated %}{% for a in rows %}{% if a.user_id == user.id %}{% firstof a.rank forloop.counter as my_rank %}
+    <p class="my-place"><span>You are <b class="num">#{{ my_rank }}</b>{% if a.tied %} (tied){% endif %} of <span class="num">{{ rows|length }}</span> with <b class="num">{{ a.score }}/{{ a.max_score }}</b> in <span class="num">{{ a.duration_ms|duration }}</span></span>{% if forloop.counter > 8 %}<a href="#me">Go to your row</a>{% endif %}</p>
+    {% endif %}{% endfor %}{% endif %}
+    <div class="card board-card">
+      <table class="board">
+        <caption class="sr-only">{{ quiz.title }} leaderboard</caption>
+        <thead><tr><th scope="col"><span aria-hidden="true">#</span><span class="sr-only">Rank</span></th><th scope="col">Student</th><th scope="col" class="r">Score</th><th scope="col" class="r">Time</th></tr></thead>
+        <tbody>
+          {% for a in rows %}{% firstof a.rank forloop.counter as rank_s %}{% with rank=rank_s|add:0 %}
+          <tr class="{% if rank <= 3 %}top{% endif %}{% if a.user_id == user.id %} me{% endif %}"{% if a.user_id == user.id %} id="me"{% endif %}>
+            <td class="rank"><span>{{ rank }}</span>{% if a.tied %}<i class="tie" aria-hidden="true">=</i><span class="sr-only">, tied</span>{% endif %}</td>
+            <td class="name"><bdi>{{ a.user|display_name }}</bdi>{% if a.user_id == user.id %}<span class="you">You</span>{% endif %}</td>
+            <td class="pts r">{{ a.score }}<span class="of">/{{ a.max_score }}</span></td>
+            <td class="time r">{{ a.duration_ms|duration }}</td>
+          </tr>
+          {% endwith %}{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="empty"><img src="{% static 'quiz/zenox-mark.webp' %}" alt="" width="144" height="140"><span>No submissions yet. {% if quiz.status == 'live' %}The first names appear here as students submit.{% elif quiz.status == 'upcoming' %}The quiz opens {{ quiz.opens_at|date:"D j M \a\t g:i A" }}.{% else %}Nobody submitted this quiz.{% endif %}</span></p>
+    {% endif %}
+  </div>
+  {% if not quiz.is_closed %}<p class="small muted" id="live-note">Updates by itself every few seconds.</p>{% endif %}
+</div>
+{% endblock %}

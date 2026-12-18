@@ -1,0 +1,5 @@
+{% comment %}Where a quiz page sits: its workshop (a link back to it) and day, then the status chip.{% endcomment %}
+<div class="row ctx">
+  <span class="day-label">{% if quiz.workshop.slug %}<a href="{% url 'workshop_detail' quiz.workshop.slug %}">{{ quiz.workshop.name }}</a>, day {{ quiz.day }}{% else %}Day {{ quiz.day }}{% endif %}</span>
+  <span class="chip {{ quiz.status }}">{% if quiz.status == 'live' %}Live now{% elif quiz.status == 'upcoming' %}Upcoming{% elif quiz.status == 'draft' %}Draft, hidden from students{% else %}Closed{% endif %}</span>
+</div>

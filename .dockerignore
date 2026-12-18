@@ -1,0 +1,16 @@
+.git
+.github
+.claude
+.venv
+**/__pycache__
+*.pyc
+.env
+.env.*
+!.env.example
+.secret_key
+.admin_password
+db.sqlite3*
+staticfiles
+backups
+*.sql
+*.sql.gz

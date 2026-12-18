@@ -1,0 +1,17 @@
+{% extends "quiz/base.html" %}
+{% load static %}
+{% block title %}Page not found{% endblock %}
+{% block wrap_class %}narrow{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <header class="stack">
+    <p class="day-label">Error 404</p>
+    <h1>This page isn't here</h1>
+    <p class="muted">The link may be mistyped, or the quiz or workshop is not published yet.</p>
+  </header>
+  <div class="row">
+    <a class="btn btn-primary btn-lg" href="{% url 'home' %}">Go to the quizzes</a>
+    <a class="btn btn-ghost btn-lg" href="{% url 'overall_leaderboard' %}">Leaderboard</a>
+  </div>
+</div>
+{% endblock %}
