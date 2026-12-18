@@ -202,6 +202,23 @@ def _rank_of(attempt):
     return ahead + 1
 
 
+def _rank_is_tied(attempt):
+    """True when another ranked attempt has the same score and the same time as shown."""
+    tenths = display_tenths(attempt.duration_ms)
+    return (
+        Attempt.objects.filter(
+            quiz_id=attempt.quiz_id,
+            submitted_at__isnull=False,
+            user__is_staff=False,
+            score=attempt.score,
+            duration_ms__gte=max(0, tenths * 100 - 50),
+            duration_ms__lt=tenths * 100 + 50,
+        )
+        .exclude(pk=attempt.pk)
+        .exists()
+    )
+
+
 # ---------- auth ----------
 
 
@@ -547,7 +564,7 @@ def quiz_save(request, pk):
     try:
         data = json.loads(request.body or b"{}")
         pair = (int(data["question"]), int(data["choice"]))
-    except (ValueError, KeyError, TypeError, OverflowError):
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
         pair = None
     with transaction.atomic():
         attempt = _locked_attempt(request, quiz)
@@ -595,9 +612,10 @@ def quiz_review(request, pk):
     if not revealed and attempt is None:
         return redirect("quiz_detail", pk=pk)
 
-    rank = None
+    rank, rank_tied = None, False
     if attempt:
         rank = _rank_of(attempt)
+        rank_tied = rank is not None and _rank_is_tied(attempt)
 
     questions = []
     if revealed:
@@ -631,7 +649,14 @@ def quiz_review(request, pk):
     return render(
         request,
         "quiz/review.html",
-        {"quiz": quiz, "attempt": attempt, "revealed": revealed, "questions": questions, "rank": rank},
+        {
+            "quiz": quiz,
+            "attempt": attempt,
+            "revealed": revealed,
+            "questions": questions,
+            "rank": rank,
+            "rank_tied": rank_tied,
+        },
     )
 
 

@@ -25,9 +25,11 @@
       {# Entry is over and this student is not on the list: say so plainly, and what is still open to them. #}
       <h2 class="state">Entry for this quiz is over</h2>
       <p class="muted">{% include "quiz/_entry_msg.html" with entry_state=es %}</p>
+      {% if not user.is_authenticated %}<p>Already entered? Log in to take the quiz.</p>{% endif %}
       <div class="stat"><span class="k" id="clock-label">{% if quiz.status == 'live' %}Quiz closes in{% else %}Quiz starts in{% endif %}</span><span class="v" role="timer" aria-labelledby="clock-label" data-countdown="{% if quiz.status == 'live' %}{{ quiz.closes_ms }}{% else %}{{ quiz.opens_ms }}{% endif %}" data-on-zero="reload"></span></div>
       <div class="row">
-        <a class="btn btn-primary btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">{% if quiz.status == 'live' %}Live leaderboard{% else %}Leaderboard{% endif %}</a>
+        {% if not user.is_authenticated %}<a class="btn btn-primary btn-lg" href="{% url 'login' %}?next={{ request.path }}">Log in</a>{% endif %}
+        <a class="btn {% if user.is_authenticated %}btn-primary{% else %}btn-ghost{% endif %} btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">{% if quiz.status == 'live' %}Live leaderboard{% else %}Leaderboard{% endif %}</a>
         {% if quiz.workshop.slug %}<a class="btn btn-ghost btn-lg" href="{% url 'workshop_detail' quiz.workshop.slug %}">Workshop schedule</a>{% endif %}
       </div>
     {% elif es == 'entry_upcoming' and quiz.status != 'closed' and quiz.status != 'draft' %}

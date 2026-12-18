@@ -20,6 +20,7 @@ class SignupForm(forms.Form):
     password = forms.CharField(
         label="Password",
         min_length=6,
+        strip=False,  # the log-in form checks the password exactly as typed, so store it that way
         help_text="At least 6 characters.",
         error_messages={"min_length": "Use at least 6 characters.", "required": "Choose a password."},
         widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),

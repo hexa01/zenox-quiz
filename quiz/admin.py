@@ -2,8 +2,10 @@ from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import Group
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, F, Q, Sum
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -43,6 +45,14 @@ def _quiz_name(quiz):
 
 def _workshop_name(quiz):
     return Truncator(quiz.workshop.name).chars(34)
+
+
+def _object_or_404(queryset, object_id):
+    """Like get_object_or_404, and an id that is not a number is a 404 too, not a crash."""
+    try:
+        return get_object_or_404(queryset, pk=object_id)
+    except (ValueError, ValidationError):
+        raise Http404("No such page.")
 
 
 def _regrade_if_taken(model_admin, request, quiz):
@@ -212,16 +222,24 @@ class QuizAdmin(ModelAdmin):
         super().save_model(request, obj, form, change)
 
     def _quiz(self, object_id):
-        return get_object_or_404(Quiz.objects.select_related("workshop"), pk=object_id)
+        return _object_or_404(Quiz.objects.select_related("workshop"), object_id)
 
     def get_actions_detail(self, request, object_id):
         """Only offer "Open now" / "Close now" when they apply to this quiz."""
         allowed = super().get_actions_detail(request, object_id)
-        quiz = Quiz.objects.filter(pk=object_id).first()
+        try:
+            quiz = Quiz.objects.select_related("workshop").filter(pk=object_id).first()
+        except (ValueError, ValidationError):
+            quiz = None  # not a number: the change view answers with its own "not found"
         if quiz is None:
             return allowed
         hide = ["open_now_detail" if quiz.is_live else "close_now_detail"]
-        hide.append("open_entry_detail" if quiz.entry_status == "open" else "close_entry_detail")
+        # Students cannot enter a quiz they cannot see: for a hidden quiz the useful
+        # button is "Open entry now", which publishes it.
+        entry_open = (
+            quiz.entry_status == "open" and quiz.is_published and quiz.workshop.is_active
+        )
+        hide.append("open_entry_detail" if entry_open else "close_entry_detail")
         if quiz.is_live or quiz.is_closed:
             hide.append("open_entry_detail")  # entry belongs before the quiz, not after
         if not quiz.requires_entry:
@@ -294,7 +312,8 @@ class QuizAdmin(ModelAdmin):
             permissions=["view"])
     def entries_detail(self, request, object_id):
         return redirect(
-            reverse("admin:quiz_quizentry_changelist") + f"?quiz__id__exact={int(object_id)}"
+            reverse("admin:quiz_quizentry_changelist")
+            + f"?quiz__id__exact={self._quiz(object_id).pk}"
         )
 
     @action(description="Clear entries", icon="person_remove", variant=ActionVariant.DANGER,
@@ -343,9 +362,29 @@ class QuizAdmin(ModelAdmin):
             permissions=["change"])
     def regrade_detail(self, request, object_id):
         quiz = self._quiz(object_id)
+        back = reverse("admin:quiz_quiz_change", args=[quiz.pk])
+        if request.method != "POST":
+            # A link (GET) must never change anything: ask, then recalculate on the POST.
+            return render(
+                request,
+                "admin/quiz/confirm.html",
+                {
+                    **self.admin_site.each_context(request),
+                    "opts": self.model._meta,
+                    "title": f"Recalculate scores for “{quiz.title}”?",
+                    "notes": [
+                        "Every submitted attempt is marked again against the questions and "
+                        "correct answers as they are now. This normally happens by itself "
+                        "after an edit."
+                    ],
+                    "submit_label": "Recalculate scores",
+                    "cancel_label": "Cancel",
+                    "back_url": back,
+                },
+            )
         quiz.regrade()
         self.message_user(request, f"Scores recalculated for “{quiz.title}”.", messages.SUCCESS)
-        return redirect("admin:quiz_quiz_change", quiz.pk)
+        return redirect(back)
 
     @action(description="Delete all attempts", icon="delete", variant=ActionVariant.DANGER,
             url_path="reset", permissions=["change"])
@@ -356,13 +395,14 @@ class QuizAdmin(ModelAdmin):
 
     # ----- actions on ticked rows of the quiz list -----
 
-    @admin.action(description="Recalculate scores (normally automatic after an edit)")
+    @admin.action(description="Recalculate scores (normally automatic after an edit)",
+                  permissions=["change"])
     def regrade(self, request, queryset):
         for quiz in queryset:
             quiz.regrade()
         self.message_user(request, "Scores recalculated.", messages.SUCCESS)
 
-    @admin.action(description="Publish and open now")
+    @admin.action(description="Publish and open now", permissions=["change"])
     def open_now(self, request, queryset):
         # Plain queryset: the changelist one carries count annotations.
         quizzes = list(
@@ -419,7 +459,8 @@ class QuizAdmin(ModelAdmin):
             return None
         return quiz_results_csv(self._quiz(queryset.get().pk))
 
-    @admin.action(description="Delete all attempts (reset quiz for a rerun)")
+    @admin.action(description="Delete all attempts (reset quiz for a rerun)",
+                  permissions=["change"])
     def reset_attempts(self, request, queryset):
         return self._reset(
             request,
@@ -469,7 +510,8 @@ class QuizAdmin(ModelAdmin):
         return None
 
 
-    @admin.action(description="Clear entries (rerun with a different group)")
+    @admin.action(description="Clear entries (rerun with a different group)",
+                  permissions=["change"])
     def clear_entries(self, request, queryset):
         return self._clear_entries(
             request,
@@ -643,7 +685,7 @@ class WorkshopAdmin(ModelAdmin):
         return field
 
     def _workshop(self, object_id):
-        return get_object_or_404(Workshop, pk=object_id)
+        return _object_or_404(Workshop, object_id)
 
     def save_formset(self, request, form, formset, change):
         for inline_form in formset.forms:
@@ -717,7 +759,8 @@ class WorkshopAdmin(ModelAdmin):
 
     # ----- actions on ticked rows of the workshop list -----
 
-    @admin.action(description="Duplicate workshop with its quizzes and questions (no attempts)")
+    @admin.action(description="Duplicate workshop with its quizzes and questions (no attempts)",
+                  permissions=["change"])
     def duplicate(self, request, queryset):
         names = [duplicate_workshop(w).name for w in queryset]
         self.message_user(

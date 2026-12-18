@@ -3,6 +3,7 @@
     python manage.py seed_demo            # create the demo set (does nothing if it already exists)
     python manage.py seed_demo --reset    # delete the demo set and build it again
     python manage.py seed_demo --clear    # delete the demo set
+    python manage.py seed_demo --with-login   # on your own machine: one demo student can log in
 
 Everything this command creates is marked, and only marked rows are ever deleted:
 
@@ -12,6 +13,11 @@ Everything this command creates is marked, and only marked rows are ever deleted
 The data is the same on every run (a seeded random generator); only the dates move,
 because they are counted from the moment the command runs. One quiz is live for about
 three hours after seeding. Run --reset to make it live again.
+
+No demo account can log in unless --with-login is given. That flag gives
+demo-student@example.com a password that is written in this file, so it is for a
+developer's machine only: on a public site anyone could log in with it and take a
+real quiz. Server start-up (seed_final --demo) never passes it.
 
 This is for a development or staging database. On a site students are using, the live
 demo quiz would become the workshop shown on the home page.
@@ -848,6 +854,11 @@ class Command(BaseCommand):
         parser.add_argument("--reset", action="store_true", help="Delete the demo set, then create it again.")
         parser.add_argument("--clear", action="store_true", help="Delete the demo set and stop.")
         parser.add_argument(
+            "--with-login", action="store_true",
+            help=f"Let {LOGIN_EMAIL} log in with a password that is public (it is in the "
+                 "source code). Only for a developer's machine, never a site students use.",
+        )
+        parser.add_argument(
             "--live-minutes", type=int, default=180,
             help="How long the live demo quiz stays open after seeding (default 180).",
         )
@@ -859,7 +870,9 @@ class Command(BaseCommand):
 
     # ---- entry point ----
 
-    def handle(self, *args, reset, clear, live_minutes, live_time_limit, **options):
+    def handle(self, *args, reset, clear, live_minutes, live_time_limit, with_login=False,
+               **options):
+        self.with_login = with_login
         if reset and clear:
             raise CommandError("Use either --reset or --clear, not both.")
         if live_minutes < 1 or live_time_limit < 20:
@@ -890,7 +903,13 @@ class Command(BaseCommand):
         for workshop in demo_workshops().order_by("slug"):
             hidden = "" if workshop.is_active else "  (inactive: hidden from students)"
             self.stdout.write(f"  /w/{workshop.slug}/  {workshop.name}{hidden}")
-        self.stdout.write(f"Demo student login: {LOGIN_EMAIL} / {LOGIN_PASSWORD}")
+        if self.with_login:
+            self.stdout.write(f"Demo student login: {LOGIN_EMAIL} / {LOGIN_PASSWORD}")
+        else:
+            self.stdout.write(
+                "No demo account can log in. To try the site as a student on your own "
+                "machine, rebuild with: manage.py seed_demo --reset --with-login"
+            )
         self.stdout.write(
             f"The live quiz stays open for {live_minutes} minutes. Remove everything with: "
             "manage.py seed_demo --clear"
@@ -995,7 +1014,9 @@ class Command(BaseCommand):
         }
 
     def _create_students(self):
-        """demo-1..demo-78 (cannot log in) and the loginable demo student. Returns {key: user}."""
+        """demo-1..demo-78 (cannot log in) and the demo student who can with --with-login.
+
+        Returns {key: user}."""
         User = get_user_model()
         unusable = make_password(None)  # one hash for everybody: nobody logs in as these
         people = [(n, demo_email(n), regular_name(n)) for n in range(1, N_REGULAR + 1)]
@@ -1010,7 +1031,8 @@ class Command(BaseCommand):
         rows.append(
             User(
                 username=LOGIN_EMAIL, email=LOGIN_EMAIL, first_name=LOGIN_NAME,
-                password=make_password(LOGIN_PASSWORD),
+                # A known password only on request: see --with-login.
+                password=make_password(LOGIN_PASSWORD) if self.with_login else unusable,
             )
         )
         User.objects.bulk_create(rows)

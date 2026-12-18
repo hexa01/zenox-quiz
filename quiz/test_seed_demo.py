@@ -70,7 +70,7 @@ class SeedDemoTests(TestCase):
             score=1, max_score=1,
         )
         Answer.objects.create(attempt=cls.real_attempt, question=question, choice=cls.real_choice)
-        cls.output = seed()
+        cls.output = seed("--with-login")  # the tests below log in as the demo student
 
     def setUp(self):
         cache.clear()

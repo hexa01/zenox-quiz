@@ -37,6 +37,7 @@ leaderboard, shown beside an upcoming quiz).
     {% elif es == 'missed' %}
       {% if live %}<a class="btn btn-primary btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">Live leaderboard</a>{% endif %}
       <a class="btn btn-ghost btn-lg" href="{% url 'quiz_detail' quiz.pk %}">Quiz details</a>
+      {% if not user.is_authenticated %}<a class="btn btn-ghost btn-lg" href="{% url 'login' %}?next={% url 'quiz_detail' quiz.pk %}">Log in</a>{% endif %}
     {% elif not user.is_authenticated %}
       {% if es == 'can_enter' %}
         <a class="btn btn-primary btn-lg" href="{% url 'signup' %}?next={% url 'quiz_detail' quiz.pk %}">Sign up to enter</a>

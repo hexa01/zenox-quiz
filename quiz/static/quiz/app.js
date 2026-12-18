@@ -43,6 +43,16 @@
   }
 
   // ---- countdowns, driven by the server clock ----
+  // Back/Forward can show this page from the browser's cache and run this script
+  // again. data-now is then the server time of the first visit, so every clock
+  // would show too much time left. Fetch the page again instead.
+  try {
+    var nav = performance.getEntriesByType("navigation")[0];
+    if (nav && nav.type === "back_forward" && nav.transferSize === 0 && document.querySelector("[data-countdown]")) {
+      location.reload();
+      return;
+    }
+  } catch (e) {}
   var offset = Number(document.body.dataset.now) - Date.now();
   function now() { return Date.now() + offset; }
   function fmt(ms) {
@@ -56,6 +66,13 @@
   function closeSubmitDialog() {
     var d = document.getElementById("submit-dialog");
     if (d && d.open) d.close();
+  }
+  // The token in the form goes stale when the student logs in again in another
+  // tab; the cookie is always current. Used by the submits the script sends itself.
+  function freshenToken(f) {
+    var m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    var field = f.querySelector("[name=csrfmiddlewaretoken]");
+    if (m && field) field.value = decodeURIComponent(m[1]);
   }
   var clocks = Array.prototype.slice.call(document.querySelectorAll("[data-countdown]"));
   var fired = false;
@@ -86,7 +103,7 @@
         if (el.dataset.onZero === "reload") setTimeout(function () { location.reload(); }, 800);
         if (el.dataset.onZero === "submit") {
           var form = document.getElementById("quiz-form");
-          if (form) { form.dataset.auto = "1"; closeSubmitDialog(); form.submit(); }
+          if (form) { form.dataset.auto = "1"; closeSubmitDialog(); freshenToken(form); form.submit(); }
         }
       }
     });
@@ -283,6 +300,7 @@
             leaving = true;
             form.dataset.auto = "1";
             closeSubmitDialog();
+            freshenToken(form);
             form.submit();
             return;
           }

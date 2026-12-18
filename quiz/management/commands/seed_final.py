@@ -62,7 +62,7 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--if-empty", action="store_true",
-            help="Do nothing when the workshop already has quizzes (used at server start-up).",
+            help="Do nothing when the site already has quizzes, demo ones aside (used at server start-up).",
         )
         parser.add_argument(
             "--demo", action="store_true",
@@ -87,10 +87,13 @@ class Command(BaseCommand):
         if entry_minutes < 0 or entry_minutes >= SESSION_MINUTES - OPEN_MINUTES:
             raise CommandError("--entry-minutes must be between 0 and 53.")
 
-        workshop, _ = Workshop.objects.get_or_create(slug=SLUG, defaults={"name": NAME})
-        if if_empty and workshop.quizzes.exists():
-            self.stdout.write(f"{NAME} already has quizzes: left unchanged.")
+        # Start-up runs this on every restart. Once the site has quizzes of its own
+        # (demo ones aside) it must change nothing: the organiser may have renamed the
+        # workshop's address, or replaced it with their own, and --only would hide that.
+        if if_empty and Quiz.objects.exclude(workshop__slug__startswith="demo-").exists():
+            self.stdout.write("The site already has quizzes: left unchanged.")
             return
+        workshop, _ = Workshop.objects.get_or_create(slug=SLUG, defaults={"name": NAME})
         n_attempts = Attempt.objects.filter(quiz__workshop=workshop).count()
         n_entries = QuizEntry.objects.filter(quiz__workshop=workshop).count()
         if (n_attempts or n_entries) and not reset:

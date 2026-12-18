@@ -50,7 +50,7 @@ Entry time and quiz time are separate settings. A quiz with "Entry opens at" lef
 
 **The real GenAI workshop:** `docker compose exec web python manage.py seed_final --only` sets up its three days (8 PM by default, or `--start 19:00`; entry opens at the session start for 30 minutes, or `--entry-minutes 20`; the quiz opens in the last six minutes of the hour) and hides every other workshop from students. Nothing is deleted; switch a hidden workshop back on with "Active" in the admin. It refuses to run again once students have results.
 
-**Demo data:** `docker compose exec web python manage.py seed_demo` adds five demo workshops with students and results so you can look around. `seed_demo --clear` removes them again. Clear them before a real session.
+**Demo data:** `docker compose exec web python manage.py seed_demo` adds five demo workshops with students and results so you can look around. `seed_demo --clear` removes them again. Demo students cannot log in; add `--with-login` on a private test copy to get a demo student you can log in as. Clear them before a real session.
 
 ### The `.env` file
 

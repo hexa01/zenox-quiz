@@ -130,6 +130,9 @@ def today(now=None):
         quiz.n_working = quiz.n_started - quiz.n_submitted
         quiz.state = quiz.status
         quiz.entry_state = quiz.entry_status
+        if quiz.entry_state == "open" and quiz.state == "draft":
+            # Students cannot see an unpublished quiz, so nobody can enter it yet.
+            quiz.entry_state = "hidden"
         quiz.n_entered = entered.get(quiz.pk, 0)
         if quiz.entry_state == "open" and quiz.state != "closed":
             left = max(1, round((quiz.entry_closes_at - now).total_seconds() / 60))

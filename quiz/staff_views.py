@@ -10,7 +10,7 @@ from datetime import timedelta
 from django import forms
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Max, Q
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -362,11 +362,21 @@ def open_entry_view(request, model_admin, quiz):
             "stay entered; this gives everyone else another chance to enter."
         )
     if not quiz.is_published or not quiz.workshop.is_active:
-        warnings.append(
-            "This quiz is hidden from students at the moment. Opening entry publishes it "
-            "(and makes its workshop visible) so they can find it. The questions stay hidden "
-            "until the quiz itself opens."
-        )
+        if quiz.opens_at <= now:
+            # Its own opening time has passed, so publishing it makes it live at once.
+            warnings.append(
+                "This quiz is hidden from students at the moment, and its opening time "
+                f"({_hm(quiz.opens_at)}) has already passed. Opening entry publishes it (and "
+                "makes its workshop visible), which opens the questions to students straight "
+                f"away, until {_hm(quiz.closes_at)}. To open only entry, go back and set "
+                "“Opens at” to a later time first."
+            )
+        else:
+            warnings.append(
+                "This quiz is hidden from students at the moment. Opening entry publishes it "
+                "(and makes its workshop visible) so they can find it. The questions stay "
+                "hidden until the quiz itself opens."
+            )
     if ends < now + timedelta(minutes=minutes):
         warnings.append(
             f"The quiz closes at {_hm(quiz.closes_at)}, so entry will end then, not after "
@@ -495,7 +505,10 @@ def import_view(request, model_admin, quiz):
             with transaction.atomic():
                 if replace:
                     quiz.questions.all().delete()
-                start = quiz.questions.count()
+                # After the last existing question, also when their numbers have gaps.
+                start = max(
+                    quiz.questions.count(), quiz.questions.aggregate(m=Max("order"))["m"] or 0
+                )
                 for i, item in enumerate(parsed, start=1):
                     question = Question.objects.create(
                         quiz=quiz,
