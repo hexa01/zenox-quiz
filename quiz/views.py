@@ -122,7 +122,9 @@ def _locked_attempt(request, quiz):
 
 def _safe_next(request, url):
     """Only follow ?next= to a path on this site."""
-    if url and url_has_allowed_host_and_scheme(
+    # A path ("/quiz/3/") or a full address of this site. Anything else, such as
+    # a bare word, would be looked up by redirect() as a URL name and crash the page.
+    if url and (url.startswith("/") or "://" in url) and url_has_allowed_host_and_scheme(
         url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
     ):
         return url

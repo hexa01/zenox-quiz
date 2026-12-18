@@ -86,3 +86,14 @@ class SeedFinalTests(TestCase):
         self.assertEqual((entry.day, entry.hour, entry.minute), (19, 20, 0))
         self.assertEqual((closes.hour, closes.minute), (20, 30))
         self.assertEqual((opens.hour, opens.minute), (20, 54))
+
+
+class SafeNextTests(TestCase):
+    def test_junk_next_value_is_ignored_on_signup_and_login(self):
+        r = self.client.post("/signup/", {"full_name": "A B", "email": "n@example.com", "password": "secret123", "next": "NotAPath"})
+        self.assertRedirects(r, "/", fetch_redirect_response=False)
+        self.client.post("/logout/")
+        r = self.client.post("/login/", {"username": "n@example.com", "password": "secret123", "next": "NotAPath"})
+        self.assertEqual(r.status_code, 302)
+        r = self.client.post("/login/?next=NotAPath", {"username": "n@example.com", "password": "secret123"})
+        self.assertEqual(r.status_code, 302)
