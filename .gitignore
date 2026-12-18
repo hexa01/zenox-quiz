@@ -7,3 +7,5 @@ staticfiles/
 .env
 backups/
 .github/modernize/
+.env.*
+!.env.example

@@ -63,6 +63,7 @@ Compose refuses to start with a clear message if one is missing.
 | `POSTGRES_PASSWORD` | Database password, letters and digits. Generate: `python3 -c "import secrets; print(secrets.token_hex(24))"` |
 | `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_PASSWORD` | Optional. Fill in to have the admin login created on first start instead of running `createsuperuser` |
 | `HOST_PORT` | Port students connect to (default `8000`) |
+| `HOST_BIND` | `0.0.0.0` = open to everyone (default); `127.0.0.1` = only this machine, when nginx is in front |
 | `SEED_WORKSHOP` | `1` = set up the GenAI workshop and its quizzes on the first start |
 | `SEED_START` | Session start time each day, Nepal time (empty = `20:00`) |
 | `SEED_DEMO` | `1` = also load the demo workshops, hidden from students |
@@ -127,6 +128,8 @@ Simplest: a free Cloudflare quick tunnel. No domain or account needed.
    ```
 3. It prints an address like `https://random-words.trycloudflare.com`. Share that.
    The address changes every time you restart the tunnel.
+
+With nginx already on the server: copy `deploy/nginx-lms.zenoxacademy.com.conf` into nginx (the steps are at the top of that file), set `HOST_BIND=127.0.0.1` and a free `HOST_PORT`, and use the settings below with your domain.
 
 For something permanent: a small cloud server (any VPS with Docker), a domain
 pointing at it, and a reverse proxy such as Caddy in front for HTTPS. Then set:

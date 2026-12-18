@@ -31,7 +31,7 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "${HOST_PORT:-8000}:8000"
+      - "${HOST_BIND:-0.0.0.0}:${HOST_PORT:-8000}:8000"
     environment:
       DJANGO_DEBUG: "0"
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env (copy .env.example to .env first)}
