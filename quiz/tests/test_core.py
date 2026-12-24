@@ -2612,14 +2612,18 @@ class TabsDevicesSessionTests(Base):
                    {"csrfmiddlewaretoken": token, f"q_{self.q1.pk}": self.right(self.q1).pk})
         self.assertEqual(Attempt.objects.get().score, 1)
 
-    def test_csrf_failure_never_redirects_off_site_and_admin_keeps_djangos_page(self):
+    def test_csrf_failure_never_redirects_off_site_and_the_admin_stays_in_the_admin(self):
         phone = self.device(enforce_csrf_checks=True)
         resp = phone.post(self.url("quiz_submit", self.quiz), {}, headers={"Referer": "https://evil.example/x"})
         self.assertRedirects(resp, reverse("home"), fetch_redirect_response=False)
         resp = phone.post(self.url("quiz_submit", self.quiz), {})
         self.assertRedirects(resp, reverse("home"), fetch_redirect_response=False)
+        # In the admin the form is refused the same way: nothing is done (the login
+        # is not tried) and the browser goes back to an admin page, never elsewhere.
+        before = phone.session.get("_auth_user_id")
         resp = phone.post("/admin/login/", {"username": "x", "password": "y"})
-        self.assertEqual(resp.status_code, 403)
+        self.assertRedirects(resp, reverse("admin:index"), fetch_redirect_response=False)
+        self.assertEqual(phone.session.get("_auth_user_id"), before)
 
 
 # --------------------------------------------------------------------------- password hashing

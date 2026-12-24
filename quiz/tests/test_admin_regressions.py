@@ -227,3 +227,26 @@ class DemoLoginTests(TestCase):
         call_command("seed_demo", with_login=True, stdout=out)
         self.assertTrue(self.client.login(username=LOGIN_EMAIL, password=LOGIN_PASSWORD))
         self.assertIn(f"{LOGIN_EMAIL} / {LOGIN_PASSWORD}", out.getvalue())
+
+
+class StaleAdminPageTests(StaffBase):
+    """An admin page opened before a log-in in another tab has an out-of-date token."""
+
+    def test_logging_out_from_a_stale_admin_page_reloads_it_instead_of_a_403(self):
+        strict = self.client_class(enforce_csrf_checks=True)
+        strict.force_login(self.staff)
+        page = reverse("admin:quiz_quiz_changelist")
+        resp = strict.post(
+            reverse("admin:logout"), {"csrfmiddlewaretoken": "x" * 64}, HTTP_REFERER=page
+        )
+        self.assertRedirects(resp, page, fetch_redirect_response=False)
+        html = strict.get(page).content.decode()
+        self.assertIn("This page was out of date", html)
+        self.assertIn("_auth_user_id", strict.session)  # still logged in: nothing was done
+
+    def test_a_stale_admin_form_never_redirects_off_the_admin(self):
+        strict = self.client_class(enforce_csrf_checks=True)
+        strict.force_login(self.staff)
+        for referer in ("https://evil.example/admin/", "/quiz/1/", ""):
+            resp = strict.post(reverse("admin:logout"), {}, HTTP_REFERER=referer)
+            self.assertRedirects(resp, reverse("admin:index"), fetch_redirect_response=False)

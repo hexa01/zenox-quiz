@@ -1,5 +1,6 @@
 import json
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib import messages
@@ -12,10 +13,9 @@ from django.core.cache import cache
 from django.db.models import Count, Max, Q, Sum
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import Resolver404, resolve
+from django.urls import Resolver404, resolve, reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.csrf import csrf_failure as default_csrf_failure
 from django.views.decorators.http import require_POST
 
 from .context_processors import get_current_workshop
@@ -318,7 +318,15 @@ def csrf_failure(request, reason=""):
     that were autosaved are still there), and say what happened.
     """
     if request.path.startswith("/admin/"):
-        return default_csrf_failure(request, reason=reason)
+        # Same cause in the admin (most often "Log out" on a page opened before a
+        # log-in in another tab): reload the page they were on and say so.
+        back = _safe_next(request, request.META.get("HTTP_REFERER")) or ""
+        if not urlsplit(back).path.startswith("/admin/"):
+            back = reverse("admin:index")
+        messages.error(
+            request, "This page was out of date, so that wasn't done. Please try again."
+        )
+        return redirect(back)
     if request.content_type == "application/json":
         return JsonResponse({"ok": False, "reload": True}, status=403)
     messages.error(
