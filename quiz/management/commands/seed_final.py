@@ -1,7 +1,7 @@
 """Set up the real Practical Generative AI Workshop: three days, one quiz a day.
 
     python manage.py seed_final                        # 8 PM today, tomorrow and the day after; entry until 8:30 PM
-    python manage.py seed_final --only                 # ...and hide every other workshop from students
+    python manage.py seed_final --only                 # ...and hide every other workshop from students (events stay)
     python manage.py seed_final --date 2026-12-18 --start 15:00 --entry-minutes 15
 
 Each day: entry opens when the session starts and stays open for --entry-minutes;
@@ -58,7 +58,8 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--only", action="store_true",
-            help="Hide every other workshop (demo ones included) from students. Nothing is deleted.",
+            help="Hide every other workshop (demo ones included) from students. Events are "
+            "left as they are. Nothing is deleted.",
         )
         parser.add_argument(
             "--if-empty", action="store_true",
@@ -92,6 +93,11 @@ class Command(BaseCommand):
         # workshop's address, or replaced it with their own, and --only would hide that.
         if if_empty and Quiz.objects.exclude(workshop__slug__startswith="demo-").exists():
             self.stdout.write("The site already has quizzes: left unchanged.")
+            return
+        # An event counts as the site being in use even before it has a quiz:
+        # start-up must not add this workshop beside an event set up in the admin.
+        if if_empty and Workshop.objects.filter(kind=Workshop.EVENT).exists():
+            self.stdout.write("The site already has an event: left unchanged.")
             return
         workshop, _ = Workshop.objects.get_or_create(slug=SLUG, defaults={"name": NAME})
         n_attempts = Attempt.objects.filter(quiz__workshop=workshop).count()
@@ -141,7 +147,10 @@ class Command(BaseCommand):
         if demo:
             call_command("seed_demo", stdout=self.stdout)
         if only:
-            hidden = Workshop.objects.exclude(pk=workshop.pk).filter(is_active=True)
+            # Other workshops only. Events are separate pages and stay as they are.
+            hidden = Workshop.objects.exclude(pk=workshop.pk).filter(
+                is_active=True, kind=Workshop.WORKSHOP
+            )
             names = list(hidden.values_list("name", flat=True))
             hidden.update(is_active=False)
             if names:

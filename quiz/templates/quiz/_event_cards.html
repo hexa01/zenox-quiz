@@ -1,0 +1,30 @@
+{% comment %}
+The grid of event cards. Needs: events, dicts of {workshop, status, n_quizzes, next_quiz}.
+Optional: hl, the heading tag of a card ("h2" where no section heading sits above the grid);
+skip, a workshop to leave out (the hub shows the featured event in its own panel).
+The chip follows the calendar (workshop.phase) unless a quiz is live or entry is open.
+{% endcomment %}
+{% load static %}
+<ul class="event-grid">
+  {% for item in events %}{% with w=item.workshop next=item.next_quiz %}{% if w.slug and w != skip %}
+  <li class="event-card">
+    <div class="event-thumb">
+      {% if w.cover %}<img src="{{ w.cover.url }}" alt="" width="640" height="360"{% if forloop.counter > 3 %} loading="lazy"{% endif %} decoding="async">
+      {% else %}<img class="event-thumb-mark" src="{% static 'quiz/zenox-mark.webp' %}" alt="" width="144" height="140" loading="lazy">{% endif %}
+    </div>
+    <div class="event-card-body">
+      <div class="head">
+        <span class="day-label">{{ w.date_label }}</span>
+        {% if item.status == 'live' %}<span class="chip live">Live now</span>
+        {% elif item.status == 'entry' %}<span class="chip entry">Entry open</span>
+        {% elif w.phase == 'today' %}<span class="chip upcoming">Today</span>
+        {% elif w.phase == 'upcoming' %}<span class="chip upcoming">Upcoming</span>
+        {% else %}<span class="chip closed">Finished</span>{% endif %}
+      </div>
+      <{{ hl|default:"h3" }}><a href="{{ w.get_absolute_url }}">{{ w.name }}</a></{{ hl|default:"h3" }}>
+      {% if w.venue %}<p class="muted small">{{ w.venue }}</p>{% endif %}
+      {% if item.n_quizzes %}<p class="ws-next">{% include "quiz/_next_line.html" with status=item.status n_quizzes=item.n_quizzes %}</p>{% endif %}
+    </div>
+  </li>
+  {% endif %}{% endwith %}{% endfor %}
+</ul>

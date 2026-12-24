@@ -5,9 +5,9 @@
 {% block content %}
 <div class="stack-lg">
   <header class="stack">
-    {% if workshop.slug %}<p class="day-label"><a href="{% url 'workshop_detail' workshop.slug %}">{{ workshop.name }}</a></p>{% endif %}
-    <h1 class="h-board">Workshop leaderboard</h1>
-    <p class="muted">Ranked by total score across every quiz in the workshop. On the same score, the lower total time is ahead. The same score and time share a place.</p>
+    {% if workshop.slug %}<p class="day-label"><a href="{{ workshop.get_absolute_url }}">{{ workshop.name }}</a></p>{% endif %}
+    <h1 class="h-board">{% if workshop.is_event %}Event leaderboard{% else %}Workshop leaderboard{% endif %}</h1>
+    <p class="muted">Ranked by total score across every quiz in the {% if workshop.is_event %}event{% else %}workshop{% endif %}. On the same score, the lower total time is ahead. The same score and time share a place.</p>
     {% if quizzes %}
     <details class="more">
       <summary>Leaderboard and answers for each quiz</summary>
@@ -20,10 +20,10 @@
     {% endif %}
     {% if other_workshops %}
     <details class="more">
-      <summary>Switch workshop</summary>
+      <summary>{% if workshop.is_event %}Switch event or workshop{% else %}Switch workshop{% endif %}</summary>
       <ul class="link-rows">
         {% for w in other_workshops %}{% if w.slug %}
-        <li><a href="{% url 'workshop_leaderboard' w.slug %}"><span class="t">{{ w.name }}<span class="when">Workshop leaderboard</span></span>{% include "quiz/icons/chevron.html" %}</a></li>
+        <li><a href="{% url 'workshop_leaderboard' w.slug %}"><span class="t">{{ w.name }}<span class="when">{% if w.is_event %}Event leaderboard{% else %}Workshop leaderboard{% endif %}</span></span>{% include "quiz/icons/chevron.html" %}</a></li>
         {% endif %}{% endfor %}
       </ul>
     </details>

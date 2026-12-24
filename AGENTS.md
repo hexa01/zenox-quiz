@@ -4,7 +4,7 @@ Instructions for AI coding agents (and new developers) working in this repositor
 
 ## What this is
 
-A quiz site for Zenox Academy workshops. Students sign up, take a short timed multiple-choice quiz at the end of a session, and see a leaderboard ranked by score, with the faster submission breaking ties. A quiz can have an entry window, so only students who were in the room when the session started can take it. Organisers run everything from the Django admin (django-unfold theme). One deployment serves many workshops.
+A quiz site for Zenox Academy workshops and events. Students sign up, take a short timed multiple-choice quiz at the end of a session, and see a leaderboard ranked by score, with the faster submission breaking ties. A quiz can have an entry window, so only students who were in the room when the session started can take it. Organisers run everything from the Django admin (django-unfold theme). One deployment serves many workshops and events. An event is a `Workshop` with `kind="event"`: it adds a cover picture, venue, partners and its own pages under `/events/`; quizzes, entry and leaderboards are the same code.
 
 Stack: Django 5.2, django-unfold for the admin, server-rendered templates, plain CSS and JS (no build step), Postgres in Docker, gunicorn, whitenoise.
 
@@ -13,16 +13,20 @@ Stack: Django 5.2, django-unfold for the admin, server-rendered templates, plain
 | Path | What it holds |
 |---|---|
 | `config/settings.py` | All configuration, read from environment variables |
-| `quiz/models.py` | `Workshop`, `Quiz`, `Question`, `Choice`, `Attempt`, `Answer`, `QuizEntry`; timing, entry, grading and ranking rules |
-| `quiz/views.py` | Student pages, autosave and submit endpoints, leaderboards, staff bulk import |
+| `quiz/models.py` | `Workshop` (workshops and events), `Partner`, `WorkshopPartner`, `Quiz`, `Question`, `Choice`, `Attempt`, `Answer`, `QuizEntry`; timing, entry, grading and ranking rules; upload validators |
+| `quiz/views.py` | Student pages (home hub, events, workshops, quiz flow), autosave and submit endpoints, leaderboards, staff bulk import |
+| `config/urls.py` | Admin, the app's URLs, and `/media/` (uploaded pictures, served by the app) |
 | `quiz/admin.py` | Organiser backend and its actions (unfold `ModelAdmin` classes) |
 | `quiz/admin_site.py` | Admin dashboard and sidebar navigation |
 | `quiz/staff_views.py`, `quiz/exports.py` | Staff-only pages (pre-flight check, bulk import) and CSV exports |
+| `quiz/views.py` (`checkin`, `_checkin_state`, `_finish_checkin`), `quiz/templates/admin/quiz/checkin_qr.html`, `quiz/tests/test_checkin.py` | Attendance and QR check-in: `Attendance`, `Workshop.checkin_mode` / `checkin_secret`, `mark_attended`; the QR pages live in `staff_views.py` |
+| `quiz/agent_resources.py`, `quiz/management/commands/agent_key.py` | The agent API at `/api/agent/` (django-agent-content): what an organiser's assistant may read and change, and the command that makes, lists and revokes its keys (they act as the staff account `agent-bot`) |
 | `quiz/hashers.py` | Password hasher that queues hashing so a signup rush can't starve other requests |
 | `quiz/forms.py` | Signup, login, and the bulk-import parser |
 | `quiz/templates/`, `quiz/static/quiz/` | Templates, `app.css`, `app.js`, logo assets |
-| `quiz/management/commands/` | `seed_workshop`, `seed_final` (the real GenAI workshop), `seed_demo`, `ensure_admin`, `wait_for_db`, `cleanup_loadtest` |
-| `quiz/tests.py`, `quiz/test_*.py` | The test suite |
+| `quiz/management/commands/` | `seed_workshop`, `seed_final` (the real GenAI workshop), `seed_event_aws` (the AWS Student Community Day event; not run at start-up), `seed_demo`, `ensure_admin`, `wait_for_db`, `cleanup_loadtest`, `agent_key` (API keys for the agent API) |
+| `quiz/tests/` | The test suite: `base.py` holds the shared fixtures and clock helpers, `test_core.py` the core rules, and one `test_*.py` per feature (`test_events.py` covers events, partners, the hub and uploads) |
+| `media/` | Uploaded pictures (git-ignored; the `media` volume in Docker) |
 | `scripts/loadtest.py` | Simulates N students taking a live quiz |
 | `Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`, `gunicorn.conf.py` | Deployment |
 
@@ -55,17 +59,26 @@ These are the fairness and timing guarantees. Each has tests; a change that brea
 3. **One attempt per student per quiz.** Once submitted it cannot change. `Attempt.finalize()` takes a row lock; the first finalize wins.
 4. **Abandoned attempts are finalized with what was autosaved**, after the deadline plus `SUBMIT_GRACE_SECONDS`.
 5. **Ranking is score, then time taken.** Students with the same score and the same displayed time (tenths of a second) share a rank, and the next rank is skipped: 1, 1, 3. Use `views.ranked_attempts` and `views.workshop_standings`; don't rank in templates. Staff accounts never appear on leaderboards.
-6. **Leaderboards belong to a workshop.** Standings never mix quizzes from different workshops.
+6. **Leaderboards belong to a workshop.** Standings never mix quizzes from different workshops. An event is a workshop, so this covers events too.
 7. **No email addresses on public pages.** Show the student's name, or the part of the email before `@`.
 8. **Entry closes for good.** When a quiz has `entry_opens_at`, a student can start it only if they entered between then and `entry_minutes` later (a `QuizEntry` row). Signing up late is allowed; taking that quiz is not. `quiz_start` is the gate. Entry time and quiz opening time are separate settings. Staff are exempt, and an organiser can add a late student by hand in the admin.
+9. **Check-in codes and secrets never appear on public pages, and staff are never counted.** `Workshop.checkin_secret` and the codes made from it (`current_code`) are shown only on the staff QR page and its JSON endpoint: never on a student page, in a redirect a student is left on, or in a CSV. The scan address drops the code before the student lands on the programme page. Attendance goes through `mark_attended`, which skips staff; counts filter out staff too. Scanning records attendance by GET on purpose (the code is the permission and the result is idempotent); a logged-out scan only leaves a session pass. Recording attendance must never stop a quiz from starting (`views._took_part` swallows its errors).
+10. **When a programme needs check-in, starting or entering a quiz requires today's attendance.** With `Workshop.activities_need_checkin` on, `quiz_start` (through `_start_refusal`, the one gate to an `Attempt`) and `quiz_enter` refuse a student with no `Attendance` row for that programme today (`Workshop.is_locked_for`), create nothing, and send them to the programme page with `views.CHECKIN_REQUIRED`. It is an extra refusal checked before the entry rules, never a way around them or around rules 1 to 8. Attendance is per day: yesterday's check-in does not unlock today. Existing attempts are never locked out: take, autosave, submit and review do not ask. Viewing is never locked (programme page, quiz page, leaderboards); templates only reflect the `locked` context value, the views are the protection. Staff are exempt. With the setting on, `_took_part` does not mark attendance: the check-in is the attendance.
 
 ## Conventions
 
 - **Configuration** comes from environment variables in `config/settings.py`. Add new ones to `.env.example` and the table in `README.md`. Never commit `.env`.
 - **JS and templates share a contract.** `app.js` depends on the ids `quiz-form`, `progress-bar`, `answered-count`, `theme-toggle`, the attributes `data-countdown`, `data-on-zero`, `data-low-at`, `data-live`, `data-total`, `data-save-url`, and radio names `q_<question id>`. Rename them in both places or not at all.
+- **Dependencies** beyond Django and django-unfold: `segno` for QR codes (pure Python), used only by `staff_views.qr_svg`; `django-agent-content` for the agent API, mounted at `/api/agent/` in `config/urls.py` and configured by the `AGENT_CONTENT_*` settings.
+- **The agent API is organiser access.** A key acts as the staff account `agent-bot`, so the answer key is readable there, as in the admin. Anything added to `quiz/agent_resources.py` must keep rules 1 to 10: no check-in secrets or codes, no student accounts or emails (display names only), no way to add questions or change choices, points or the programme after a student has started a quiz (questions are added only through the guarded `add_question` action; wording and timing stay editable, as in the admin), and the public steps (`show`, `feature`, `publish`) stay separate actions with new records hidden or draft by default. Nothing is deleted through it. Its tests live in `quiz/tests/test_agent_api.py`.
+- **Question sets.** `Quiz.shuffle` and `Quiz.questions_per_student` give each student their own questions and order. The set is drawn once, in `quiz_start`, and stored on the attempt (`Attempt.question_ids`, `Attempt.choices_shuffled`); an empty list means "the whole quiz as written", which is every attempt made before the settings existed. Read a student's questions with `Attempt.questions()` and `Attempt.choices_of()`, never `quiz.questions` directly, on any page that shows one student's quiz. `_store_answer` refuses a question outside the set and `Attempt.grade()` counts score and maximum over the set. Rules 1 to 5 apply unchanged. Tests: `quiz/tests/test_question_sets.py`.
 - **Leaderboard rows are cached** per worker for `LEADERBOARD_CACHE_SECONDS`. Anything that changes scores must call `clear_leaderboard_cache`.
 - **Model changes need a migration** that works on both Postgres and SQLite.
 - **No workshop-specific text in templates.** Names and descriptions come from the `Workshop` record.
+- **An event is a `Workshop` with `kind="event"`, not a second model.** Link to a programme with `get_absolute_url()` (`/events/<slug>/` or `/w/<slug>/`; each redirects to the other when the kind does not match). Lists use the dicts built by `views._workshops_context` (`workshops`, `events`, `featured_programme`).
+- **Home page.** One active workshop and nothing else: its own page. Anything more, or any active event: the hub. `is_featured` puts one programme in the panel at the top; `Workshop.save()` keeps it to one.
+- **Uploads are plain `FileField`s** (no Pillow): PNG, JPG or WebP, at most 2 MB, checked by `models.IMAGE_VALIDATORS`. No SVG. Files live in `MEDIA_ROOT` and are served at `/media/`. Tests that upload use `override_settings(MEDIA_ROOT=<temp dir>)`.
+- **Text typed in the admin is plain text.** Render descriptions and the partnership text with `linebreaks`, never `|safe`.
 - **No new dependencies or build tooling** without a reason written into `docs/plans.md`.
 - **Admin UI uses what django-unfold provides** (its `ModelAdmin`, actions, display decorators, filters, dashboard callback). Don't add custom admin CSS frameworks or hand-built admin pages where an unfold feature exists.
 - **Demo data** comes from `manage.py seed_demo` and is removed with `seed_demo --clear`. Never mix it into a real session's database without telling the organiser.

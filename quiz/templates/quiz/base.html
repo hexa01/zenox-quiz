@@ -32,7 +32,9 @@
       <div class="nav-menu" id="nav-menu">
         <nav aria-label="Main">
           <ul class="links">
-            <li><a href="{% url 'home' %}"{% if here == 'home' or here == 'workshop_detail' %} aria-current="page"{% endif %}>Quizzes</a></li>
+            <li><a href="{% url 'home' %}"{% if here == 'home' %} aria-current="page"{% endif %}>Home</a></li>
+            <li><a href="{% url 'events' %}"{% if here == 'events' or here == 'event_detail' %} aria-current="page"{% endif %}>Events</a></li>
+            <li><a href="{% url 'workshops' %}"{% if here == 'workshops' or here == 'workshop_detail' %} aria-current="page"{% endif %}>Workshops</a></li>
             {# The leaderboard link follows the workshop of the page you are on. #}
             <li><a href="{% if page_ws %}{% url 'workshop_leaderboard' page_ws %}{% else %}{% url 'overall_leaderboard' %}{% endif %}"{% if here == 'overall_leaderboard' or here == 'workshop_leaderboard' %} aria-current="page"{% endif %}>Leaderboard</a></li>
             {% if user.is_staff %}<li><a href="{% url 'admin:index' %}">Admin</a></li>{% endif %}
@@ -44,7 +46,7 @@
             <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn btn-ghost btn-sm" type="submit">Log out</button></form>
           {% else %}
             <a class="btn btn-ghost btn-sm" href="{% url 'login' %}"{% if here == 'login' %} aria-current="page"{% endif %}>Log in</a>
-            <a class="btn btn-primary btn-sm" href="{% url 'signup' %}"{% if here == 'signup' %} aria-current="page"{% endif %}>Sign up</a>
+            <a class="btn btn-primary btn-sm" href="{% url 'signup' %}{% if page_ws %}?from={{ page_ws }}{% endif %}"{% if here == 'signup' %} aria-current="page"{% endif %}>Sign up</a>
           {% endif %}
         </div>
       </div>
@@ -68,7 +70,7 @@
         <a class="logo" href="https://zenoxacademy.com/"><img src="{% static 'quiz/logo.webp' %}" alt="Zenox Academy" width="416" height="128" loading="lazy" translate="no"></a>
         <div class="about">
           {% firstof workshop.name quiz.workshop.name as page_ws_name %}
-          <p>{% if page_ws_name %}Quizzes for {{ page_ws_name }}.{% else %}Workshop quizzes and leaderboards.{% endif %}</p>
+          <p>{% if page_ws_name %}Quizzes for {{ page_ws_name }}.{% else %}Event and workshop quizzes and leaderboards.{% endif %}</p>
           <a class="site" href="https://zenoxacademy.com/" translate="no">zenoxacademy.com</a>
         </div>
       </div>

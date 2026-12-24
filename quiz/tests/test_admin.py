@@ -11,15 +11,15 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from . import staff_views
-from .admin import duplicate_workshop
-from .admin_site import live_badge, today
-from .exports import BOM, quiz_results_rows, workshop_results_rows
-from .models import (
+from .. import staff_views
+from ..admin import duplicate_workshop
+from ..admin_site import live_badge, today
+from ..exports import BOM, quiz_results_rows, workshop_results_rows
+from ..models import (
     Attempt, Choice, Question, Quiz, QuizEntry, Workshop, leaderboard_cache_key,
     standings_cache_key,
 )
-from .tests import Base, User, minutes
+from .base import Base, User, minutes
 
 GOOD = "Q: Capital of Nepal?\n* Kathmandu\n- Pokhara\nE: It is.\n\nQ: 2 + 2?\n- 3\n* 4\n"
 

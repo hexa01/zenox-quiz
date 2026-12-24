@@ -1,0 +1,10 @@
+{% comment %}
+One line about what happens next in a workshop or event.
+Needs: status (live, entry, upcoming, finished, empty), next (the quiz, may be None), w (the workshop).
+Optional: n_quizzes.
+{% endcomment %}
+{% if status == 'live' and next %}Day {{ next.day }} quiz, {{ next.title }}, closes in <b class="num" data-countdown="{{ next.closes_ms }}" data-on-zero="reload"></b>
+{% elif status == 'entry' and next %}Day {{ next.day }} quiz, {{ next.title }}, entry closes in <b class="num" data-countdown="{{ next.entry_closes_ms }}" data-on-zero="reload"></b>
+{% elif status == 'upcoming' and next %}Next: day {{ next.day }}, {{ next.title }}, opens {{ next.opens_at|date:"D j M \a\t g:i A" }}
+{% elif status == 'finished' %}{% if n_quizzes %}{{ n_quizzes }} quiz{{ n_quizzes|pluralize:"zes" }}, all closed. {% else %}All quizzes are closed. {% endif %}Final standings and answers are open.
+{% else %}{% if w.starts_on and not w.is_event %}Starts {{ w.starts_on|date:"j M Y" }}. {% endif %}Quizzes appear here when they are published.{% endif %}

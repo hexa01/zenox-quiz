@@ -1,0 +1,32 @@
+{% comment %}
+Attendance. Quiet on purpose: the navy panel and the cut corner belong to the live quiz.
+Needs: workshop, checkin ({"state": ...}, see views._checkin_state). Optional:
+locked (activities wait for this check-in, so the block says what it opens),
+next_url (where logging in returns to; the programme page by default),
+back (on a quiz page: link to the programme page).
+{% endcomment %}
+{% if checkin.state == 'done' %}
+<p class="checkin-done"><span class="chip in">{% include "quiz/icons/check.html" %}Checked in</span><span>You're checked in{% if workshop.is_multi_day %} for today{% endif %}. Recorded at {{ checkin.at|date:"g:i A" }}.</span></p>
+{% else %}
+<section class="card flat checkin{% if locked %} need{% endif %}" aria-labelledby="checkin-title">
+  <div>
+    <h2 id="checkin-title">{% if locked %}{% include "quiz/icons/lock.html" %}Check in to play{% else %}Check in{% endif %}</h2>
+    {% if checkin.state == 'ready' %}<p>Press the button to record that you are here{% if workshop.is_multi_day %} today{% endif %}.{% if locked %} Then you can play today's activities.{% endif %}</p>
+    {% elif checkin.state == 'login' and workshop.checkin_needs_code %}<p>Scan received. Log in or create your account to finish checking in. Your scan is kept for a few minutes.</p>
+    {% elif checkin.state == 'login' %}<p>Log in or create your account, then press “Check in”{% if back %} on the event page{% else %} here{% endif %}.</p>
+    {% elif checkin.state == 'scan' %}<p>Scan the QR code at the Zenox stall to check in{% if workshop.is_multi_day %} for today{% endif %}.{% if locked %} One scan opens all of today's activities.{% endif %}</p>
+    {% elif checkin.state == 'not_today' %}<p>{% if checkin.opens_on %}Check-in opens on {{ checkin.opens_on|date:"D j M" }}{% if workshop.checkin_needs_code %}, at the Zenox stall{% endif %}.{% else %}Check-in is not open today.{% endif %}</p>
+    {% elif checkin.state == 'staff' %}<p>Staff accounts are not counted{% if workshop.activities_need_checkin %} and can play without checking in{% endif %}. {% if workshop.checkin_needs_code %}Students check in by scanning the QR code at the Zenox stall.{% else %}Students see the “Check in” button here.{% endif %}</p>{% endif %}
+    {% if back %}<p><a class="accent inline-link" href="{{ workshop.get_absolute_url }}">Back to {{ workshop.name }}</a></p>{% endif %}
+  </div>
+  {% if checkin.state == 'ready' %}
+  <form method="post" action="{% url 'checkin' workshop.slug %}">{% csrf_token %}<button class="btn btn-primary" type="submit" data-busy-label="Checking in…">Check in</button></form>
+  {% elif checkin.state == 'login' %}
+  {% firstof next_url workshop.get_absolute_url as after %}
+  <div class="row">
+    <a class="btn btn-primary" href="{% url 'login' %}?next={{ after|urlencode }}">Log in</a>
+    <a class="btn btn-ghost" href="{% url 'signup' %}?from={{ workshop.slug }}&amp;next={{ after|urlencode }}">Create your account</a>
+  </div>
+  {% endif %}
+</section>
+{% endif %}

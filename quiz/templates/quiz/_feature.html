@@ -2,7 +2,9 @@
 The navy panel for one live or upcoming quiz.
 Needs: quiz. Optional: attempt, entry_state (see Quiz.entry_state_for; empty means
 no entry window), show_workshop (name the workshop), board_url (workshop
-leaderboard, shown beside an upcoming quiz).
+leaderboard, shown beside an upcoming quiz), locked (the programme needs a
+check-in first: say how instead of offering Start or Enter; with checkin, the
+page's check-in state, when the block is on the same page).
 {% endcomment %}
 {% url 'quiz_enter' quiz.pk as enter_url %}
 {% with es=entry_state|default:"not_required" live=quiz.is_live %}
@@ -38,6 +40,16 @@ leaderboard, shown beside an upcoming quiz).
       {% if live %}<a class="btn btn-primary btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">Live leaderboard</a>{% endif %}
       <a class="btn btn-ghost btn-lg" href="{% url 'quiz_detail' quiz.pk %}">Quiz details</a>
       {% if not user.is_authenticated %}<a class="btn btn-ghost btn-lg" href="{% url 'login' %}?next={% url 'quiz_detail' quiz.pk %}">Log in</a>{% endif %}
+    {% elif locked and live or locked and es == 'can_enter' %}
+      {% include "quiz/_locked.html" with where="below" %}
+      {% if not checkin %}<a class="btn btn-primary btn-lg" href="{{ quiz.workshop.get_absolute_url }}#checkin-title">See the event<span class="sr-only">, {{ quiz.workshop.name }}</span></a>{% endif %}
+      {% if checkin.state == 'login' %}{# the check-in block just below has the log in and sign up buttons #}
+      {% elif not user.is_authenticated %}
+        <a class="btn {% if checkin %}btn-primary{% else %}btn-ghost{% endif %} btn-lg" href="{% url 'signup' %}?next={% url 'quiz_detail' quiz.pk %}">Create your account</a>
+        {% if checkin %}<a class="btn btn-ghost btn-lg" href="{% url 'login' %}?next={% url 'quiz_detail' quiz.pk %}">Log in</a>{% endif %}
+      {% elif live %}
+        <a class="btn btn-ghost btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">Live leaderboard</a>
+      {% endif %}
     {% elif not user.is_authenticated %}
       {% if es == 'can_enter' %}
         <a class="btn btn-primary btn-lg" href="{% url 'signup' %}?next={% url 'quiz_detail' quiz.pk %}">Sign up to enter</a>
@@ -60,7 +72,7 @@ leaderboard, shown beside an upcoming quiz).
     {% elif es == 'not_required' %}
       <a class="btn btn-primary btn-lg" href="{% url 'quiz_detail' quiz.pk %}">Quiz details</a>
     {% endif %}
-    {% if not live and board_url %}<a class="btn btn-ghost btn-lg" href="{{ board_url }}">Workshop leaderboard</a>{% endif %}
+    {% if not live and board_url %}<a class="btn btn-ghost btn-lg" href="{{ board_url }}">{% if quiz.workshop.is_event %}Event leaderboard{% else %}Workshop leaderboard{% endif %}</a>{% endif %}
   </div>
 </section>
 {% endwith %}

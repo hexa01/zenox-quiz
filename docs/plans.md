@@ -22,6 +22,18 @@ A branded quiz site Zenox Academy can run at any workshop: students sign up, tak
 | Abandoned attempts | Auto-submitted at the deadline with whatever was autosaved | Nobody is left off the leaderboard because of a dropped connection. |
 | Question type | Single-correct multiple choice | Enough for a 4-minute quiz; keeps grading unambiguous. |
 | Reuse | `Workshop` owns its quizzes and its leaderboard | Same deployment serves later workshops. |
+| Events | An event is a `Workshop` with `kind="event"` (plus venue, last day, official site, cover, partnership text and partners), not a second model | Quizzes, entry windows, attempts and leaderboards work for events with no new code, and the fairness rules cover them unchanged. Games can later hang off the same record. |
+| Partners | `Partner` (name, logo, site, short text) linked to a programme through `WorkshopPartner` with a role and an order | One partner can appear on many events without retyping it. A partner in use cannot be deleted by accident. |
+| Uploaded pictures | Plain file uploads (PNG, JPG, WebP, 2 MB, no SVG) kept in a `media` Docker volume and served by the app at `/media/` | No new dependency (no Pillow). A handful of small logos does not need nginx or object storage yet. Backups must include the volume. |
+| Home page | One active workshop alone keeps its page as home; otherwise a hub: featured programme, live quizzes, events, workshops. One programme is featured from the admin | The site now carries events as well as workshops, and the organiser picks what leads. |
+| Attendance | `Attendance`: one row per student, programme and day, from a check-in, from entering or starting a quiz, or added by an organiser. Staff never counted | The owner wants to know who came to each event; quizzes already prove presence, the stall needs its own way. |
+| Check-in | Per-programme mode: off, open (button), printed QR, changing QR on a screen. Scanning is the check-in: a logged-in student is recorded by the scan itself (a GET, on purpose: the code is the permission, it is idempotent and only helps the visitor); a logged-out visitor gets a 15-minute session pass and is recorded on return from login or signup | "Scan at the stall = attendance registered", with no extra button. A printed code is a link that can be forwarded, so the changing code exists for when that matters. |
+| Changing code | HMAC of a per-programme secret and the time window; `CHECKIN_ROTATE_SECONDS` (default 60) per window, accepted for its own window and the next (60 to 120 s) | 30 seconds was too fast for the stall. Nothing to store, and "New check-in code" kills every old code at once. |
+| Activities need check-in | Per-programme switch `activities_need_checkin` (off by default, needs a check-in mode). When on, a student must have today's `Attendance` row to enter or start a quiz; `quiz_start` and `quiz_enter` refuse and send them to the programme page. Pages, prizes and leaderboards stay visible to everyone. An attempt that exists can always be finished. A quiz no longer counts as attendance for such a programme | The owner wants one visit to the stall per day to unlock that day's activities. Locking only the start keeps the event page useful as an advert, and keeps the fairness rules untouched: the lock is an extra refusal, never a new way in. |
+| QR images | `segno` (pure Python, no dependencies of its own), rendered as inline SVG on staff pages only | The second added dependency. A QR encoder is not something to hand-roll, and segno needs no Pillow and writes no files. |
+| Agent API | `django-agent-content` at `/api/agent/`, used from Claude Code through `agent-content-mcp`. `quiz/agent_resources.py` lists what it may touch: programmes, partners, quizzes, questions. API keys act as the staff account `agent-bot` (no password). No deletes; new programmes are hidden and new quizzes are drafts until `show` or `publish`; no students, emails or check-in secrets; choices, points and a quiz's programme are fixed once a student has started | The third added dependency. The organiser wants to run events by talking to Claude. The package is the organiser's own, small and pure Django, and it reuses ModelForms, Django permissions and the admin history, so validation and the record of changes match the admin. Not taken: a hand-written API (more code to keep safe for the same result) and giving an assistant the admin password (it could delete, see students and could not be revoked on its own). |
+| Agent API over HTTP | HTTPS is required when `DEBUG` is off; `AGENT_API_ALLOW_HTTP=1` lifts that for a laptop reached as `http://localhost` | The key travels in a header. The server already sets `DJANGO_TRUST_PROXY=1`, which is how HTTPS behind nginx is recognised. |
+| Question sets | Two settings per quiz: shuffle, and questions per student (a random set from a larger pool). The set is fixed at Start and stored on the attempt; the choice order is worked out from the attempt, not stored | A stall quiz is open all day and students play one after another, so the same questions in the same order get passed along. Per quiz, off by default, so classroom quizzes are unchanged. No difficulty levels: the pool is written at an even level instead. |
 | Theme | zenoxacademy.com tokens: orange gradient, navy, Poppins / Inter / Space Grotesk, light default with dark toggle | Brand consistency. |
 
 ## Done
@@ -43,9 +55,30 @@ A branded quiz site Zenox Academy can run at any workshop: students sign up, tak
 - Admin on django-unfold: "Today" dashboard, Open/Close now, Open/Close entry now, pre-flight check, import with a preview step, CSV exports, move quiz dates
 - Demo data: `seed_demo` (five workshops with students and results), removed with `seed_demo --clear`
 - 404 and 500 pages
-- Test suite (331 tests) and a load test: 100 and 200 simultaneous students with no errors
+- Test suite (512 tests) and a load test: 100 and 200 simultaneous students with no errors
+
+- Events (branch `events`, on trial, not deployed): Events and Workshops in the navbar, events list with cover thumbnails, event page with partners and "About our partnership", activities grouped by day, featured programme on the home page, partners and uploads in the admin, `seed_event_aws` for AWS Student Community Day Pokhara 2026
+
+- Attendance and check-in (branch `events`, on trial, not deployed): attendance list with CSV export, four check-in modes, printable and changing QR pages in the admin, "N checked in today" on the dashboard
+
+- Activities need check-in (branch `events`, on trial, not deployed): the setting on the programme form, the server gate on starting and entering, `locked` in the page contexts, pre-flight and "Open now" lines, "Check-in required" on the dashboard, `quiz/tests/test_activity_gate.py`
+
+- Agent API (branch `events`, built, not deployed to the server): `/api/agent/` with programmes, partners, quizzes and questions, the show, hide, feature, publish and set-choices actions, cover and logo uploads, `manage.py agent_key` to make, list and revoke keys, the keys in the admin under Agent content, `AGENT_API_ALLOW_HTTP` for a laptop
+
+- Question sets (branch `events`, built, not deployed): `Quiz.shuffle`, `Quiz.questions_per_student`, the set drawn at Start, take, autosave, submit, grading and review over the student's own set, pre-flight notes, "Not in their set" in the CSV, both settings in the admin and the agent API, `quiz/tests/test_question_sets.py`
 
 ## Known limits
+
+- With a question pool, the settings are not locked once students have started: changing them mid-quiz leaves earlier students with a different number of questions on the same leaderboard.
+- Shuffling does not hide the order the choices were written in from a student who reads the page source (the choice ids give it away). Vary where the correct choice is written.
+
+- The agent API is not on the server yet. There it needs the new dependency installed (a rebuild), its migration, `DJANGO_TRUST_PROXY=1` and a key made with `agent_key`.
+
+- Check-in has only been exercised by the test suite: the event page block and the admin QR pages have not been looked at in a browser, the changing-code screen's script has not been run, and no phone has scanned a code yet. Try it on the stall's device before the day.
+- A printed QR code is a link: anyone who is sent it can check in on the day. Use the changing code when that matters.
+
+- The events pages are functional but not yet designed or looked at in a browser; uploads have not been tried in Docker.
+- Uploaded pictures are not resized: a large cover is sent as uploaded (2 MB limit).
 
 - A whole class signing up in the same second waits several seconds each, because password hashing is CPU-bound. Spread over a minute it is under half a second. Have students sign up at the start of the session, not at quiz time.
 - Checked in headless Chrome only. Not yet tried on real phones, Safari, or with a screen reader.
@@ -61,6 +94,8 @@ A branded quiz site Zenox Academy can run at any workshop: students sign up, tak
 - Password reset by email (currently an organiser resets it in the admin)
 - Days 2 and 3: replace the starter questions with ones from the final slide decks
 - Custom session labels instead of "Day N"
+- Games as a second kind of activity, shown inside an event when linked to one and under a public "Games" page otherwise
+- Prizes shown on events and quizzes
 
 ## Running a session
 

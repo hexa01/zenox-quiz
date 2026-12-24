@@ -1,0 +1,169 @@
+{% extends "admin/base_site.html" %}
+{% load unfold %}
+{% comment %}
+The check-in QR code of one programme. Printed mode: a poster to print.
+Changing mode: a page to leave open on a device at the stall; the script at the
+bottom fetches a fresh code every few seconds. Context: staff_views.checkin_qr_view.
+{% endcomment %}
+
+{% block extrahead %}{{ block.super }}
+<style>
+    /* Always black on white, in both admin themes: phones read it best that way. */
+    #checkin-poster { background: #fff; color: #111; border-radius: 8px; padding: 2rem 1.5rem; max-width: 44rem; display: flex; flex-direction: column; align-items: center; gap: 0.75rem; text-align: center; }
+    #checkin-poster h2 { font-size: 1.75rem; font-weight: 700; line-height: 1.2; color: #111; overflow-wrap: anywhere; }
+    #checkin-poster .lead { font-size: 1.25rem; font-weight: 600; }
+    #checkin-poster .small { font-size: 1rem; color: #444; min-height: 1.5em; }
+    #checkin-qr { width: 100%; display: flex; justify-content: center; }
+    #checkin-qr svg { width: min(60vh, 100%, 30rem); height: auto; display: block; }
+    #checkin-lost { font-size: 1.25rem; font-weight: 600; padding: 4rem 1rem; color: #7a1c1c; }
+    #checkin-poster:fullscreen { max-width: none; border-radius: 0; justify-content: center; }
+    #checkin-poster:fullscreen #checkin-qr svg { width: min(68vh, 92vw); }
+    @media print {
+        body * { visibility: hidden !important; }
+        #checkin-poster, #checkin-poster * { visibility: visible !important; }
+        #checkin-poster { position: absolute; left: 0; top: 0; width: 100%; max-width: none; padding: 1.5cm; }
+        #checkin-poster .screen-only { display: none !important; }
+        #checkin-qr svg { width: 14cm; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "admin/quiz/_back.html" with back_label="Back to the event or workshop" %}
+<h1 class="font-semibold mb-4 text-2xl text-font-important-light tracking-tight dark:text-font-important-dark">{{ title }}</h1>
+
+<div class="flex flex-col gap-4 leading-relaxed max-w-3xl">
+{% if mode == "qr" or mode == "rotating" %}
+    {% if not workshop.is_active %}
+        <div class="flex gap-2 px-3 py-2.5 rounded-default bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-400" role="alert">
+            <span class="material-symbols-outlined md-18" aria-hidden="true">warning</span><span>This one is hidden from students, so the code does not work yet. Make it active first.</span>
+        </div>
+    {% elif not open_today %}
+        <div class="flex gap-2 px-3 py-2.5 rounded-default bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400">
+            <span class="material-symbols-outlined md-18" aria-hidden="true">info</span><span>Check-in only works on the days it runs ({{ workshop.date_label }}). A student who scans on another day is told so.</span>
+        </div>
+    {% endif %}
+
+    <p class="text-font-important-light dark:text-font-important-dark">
+        {% if mode == "qr" %}Print this page and put it up at the stall. Students scan it with their phone camera. A student who is logged in is checked in straight away; anyone else logs in or signs up first and is checked in when they are done. The code stays the same until you make a new one.
+        {% else %}Leave this page open on a phone, tablet or laptop at the stall. Scanning it checks a logged-in student in straight away; anyone else logs in or signs up first. The code changes every {{ window }} seconds and keeps working for {{ window }} seconds after that, so a photo or a forwarded link soon stops working. Keep the device awake and logged in.{% endif %}
+    </p>
+
+    <div id="checkin-poster"{% if mode == "rotating" %} data-url="{{ code_url }}" data-seconds="{{ seconds_left }}"{% endif %}>
+        <h2>{{ workshop.name }}</h2>
+        <p class="lead">Scan to check in</p>
+        <div id="checkin-qr" role="img" aria-label="QR code to check in">{{ svg }}</div>
+        {% if mode == "rotating" %}
+            <p id="checkin-lost" role="status" hidden>Reconnecting… The code will be back in a moment. If it is not, reload this page and log in again.</p>
+            <p class="small screen-only" id="checkin-left" aria-hidden="true"></p>
+            <p class="lead screen-only" id="checkin-count" role="status">{{ count_label }}</p>
+            <noscript><p class="small">This page needs JavaScript to keep the code up to date.</p></noscript>
+        {% else %}
+            <p class="small">Open your phone camera and point it at the code.</p>
+        {% endif %}
+    </div>
+
+    <div class="flex flex-wrap gap-2 items-center">
+        {% if mode == "qr" %}
+            {% component "unfold/components/button.html" with icon="print" extra_attrs='type="button" onclick="window.print()"' %}Print{% endcomponent %}
+        {% else %}
+            {% component "unfold/components/button.html" with icon="fullscreen" extra_attrs='type="button" id="checkin-full"' %}Full screen{% endcomponent %}
+        {% endif %}
+        {% component "unfold/components/button.html" with href=attendance_url variant="default" icon="event_available" %}Who attended{% endcomponent %}
+        {% component "unfold/components/button.html" with href=new_code_url variant="default" icon="autorenew" %}New code{% endcomponent %}
+    </div>
+    {% if mode == "qr" %}<p>{{ count_label }}.</p>{% endif %}
+    <p><a href="{{ setting_url }}" class="font-medium text-primary-600 underline dark:text-primary-500">Change how students check in</a></p>
+{% else %}
+    <div class="border border-base-200 rounded-default shadow-xs dark:border-base-800">
+        <div class="flex flex-col gap-3 p-4">
+            {% if mode == "open" %}
+                <p class="text-font-important-light dark:text-font-important-dark">No QR code is needed. Check-in is set to “Open”: any logged-in student can press “Check in” on the page of “{{ workshop.name }}” on the days it runs, wherever they are.</p>
+                <p>{{ count_label }}.</p>
+            {% else %}
+                <p class="text-font-important-light dark:text-font-important-dark">Check-in is switched off for “{{ workshop.name }}”, so there is no QR code. A student still counts as attending when they enter or start one of its quizzes.</p>
+            {% endif %}
+            <p>To make students scan a code at the stall, set “Check-in” to “Printed QR code” or “Changing QR code on a screen”.</p>
+        </div>
+        <div class="border-t border-base-200 flex flex-wrap gap-2 px-4 py-3 dark:border-base-800">
+            {% component "unfold/components/button.html" with href=setting_url %}Change the check-in setting{% endcomponent %}
+            {% component "unfold/components/button.html" with href=attendance_url variant="default" icon="event_available" %}Who attended{% endcomponent %}
+        </div>
+    </div>
+{% endif %}
+</div>
+
+{% if mode == "rotating" %}
+<script>
+(function () {
+    var poster = document.getElementById("checkin-poster");
+    var qr = document.getElementById("checkin-qr");
+    var lost = document.getElementById("checkin-lost");
+    var left = document.getElementById("checkin-left");
+    var count = document.getElementById("checkin-count");
+    var seconds = parseInt(poster.dataset.seconds, 10) || 0;
+    var connected = true, timer = null, loading = false;
+
+    function paint() {
+        left.textContent = connected && seconds > 0 ? "New code in " + seconds + " s" : "";
+    }
+    function show(data) {
+        connected = true;
+        qr.innerHTML = data.svg;
+        qr.hidden = false;
+        lost.hidden = true;
+        seconds = data.seconds_left;
+        count.textContent = data.count_label;
+        paint();
+    }
+    function hide() {
+        // Never leave an old code on the screen: it would be refused when scanned.
+        connected = false;
+        qr.innerHTML = "";
+        qr.hidden = true;
+        lost.hidden = false;
+        paint();
+    }
+    function again(after) {
+        clearTimeout(timer);
+        timer = setTimeout(load, after * 1000);
+    }
+    function load() {
+        if (loading) return;
+        loading = true;
+        fetch(poster.dataset.url, {credentials: "same-origin", cache: "no-store", redirect: "error", headers: {Accept: "application/json"}})
+            .then(function (response) {
+                if (!response.ok) throw new Error("status " + response.status);
+                return response.json();
+            })
+            .then(function (data) {
+                loading = false;
+                if (data.reload) { window.location.reload(); return; }
+                show(data);
+                again(Math.min(10, data.seconds_left + 1));
+            })
+            .catch(function () {
+                loading = false;
+                hide();
+                again(3);
+            });
+    }
+    setInterval(function () {
+        if (!connected) return;
+        seconds -= 1;
+        if (seconds <= 0) load();
+        paint();
+    }, 1000);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) load(); });
+    window.addEventListener("online", load);
+    window.addEventListener("offline", hide);
+    var full = document.getElementById("checkin-full");
+    if (full) full.addEventListener("click", function () {
+        if (poster.requestFullscreen) poster.requestFullscreen();
+    });
+    paint();
+    again(Math.min(10, seconds + 1));
+})();
+</script>
+{% endif %}
+{% endblock %}

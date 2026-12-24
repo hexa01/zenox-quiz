@@ -12,7 +12,7 @@
     <p class="muted">Ranked by score. On the same score, the faster time is ahead. The same score and time share a place.</p>
     <div class="row">
       {% if quiz.is_closed %}<a class="btn btn-primary btn-sm" href="{% url 'quiz_review' quiz.pk %}">See answers</a>{% endif %}
-      <a class="btn btn-ghost btn-sm" href="{{ workshop_board_url|default:overall_url }}">Workshop leaderboard</a>
+      <a class="btn btn-ghost btn-sm" href="{{ workshop_board_url|default:overall_url }}">{% if quiz.workshop.is_event %}Event leaderboard{% else %}Workshop leaderboard{% endif %}</a>
     </div>
   </header>
 

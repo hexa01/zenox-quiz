@@ -4,6 +4,7 @@ Nothing here has a URL of its own: quiz/admin.py exposes these through the admin
 (Unfold actions), so every one of them sits behind the admin's staff login.
 """
 
+import io
 import re
 from datetime import timedelta
 
@@ -11,14 +12,19 @@ from django import forms
 from django.contrib import messages
 from django.db import transaction
 from django.db.models import Count, Max, Q
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.safestring import mark_safe
 from unfold.widgets import INPUT_CLASSES, UnfoldAdminTextareaWidget, UnfoldBooleanWidget
 
 from .forms import parse_questions
-from .models import Attempt, Choice, Question, Quiz, clear_leaderboard_cache, entry_counts
+from .models import (
+    Attempt, Choice, Question, Quiz, Workshop, checked_in_counts, checkin_window_seconds,
+    clear_leaderboard_cache, entry_counts,
+)
 
 ERROR, WARNING, INFO = "error", "warning", "info"
 
@@ -42,6 +48,34 @@ def question_problem(n_choices, n_correct):
     return None
 
 
+def _question_set_checks(quiz, questions):
+    """Notes about the pool: [(level, text)]. Never an error: the quiz still works."""
+    each = quiz.questions_per_student
+    if each is None or not questions:
+        return []
+    found = []
+    if each >= len(questions):
+        found.append(
+            (
+                WARNING,
+                f"Each student is meant to get {each} questions but the quiz has "
+                f"{len(questions)}, so everyone gets all of them. Add more questions to make a pool.",
+            )
+        )
+    else:
+        found.append((INFO, f"Each student gets {each} of the {len(questions)} questions, picked at random."))
+        if len({q.points for q in questions}) > 1:
+            found.append(
+                (
+                    WARNING,
+                    "The questions are worth different points, so students can get sets with "
+                    "different totals. The leaderboard ranks by points scored: give every "
+                    "question the same points to keep it fair.",
+                )
+            )
+    return found
+
+
 def quiz_checks(quiz):
     """Pre-flight list for one quiz: [(level, text)]. Errors stop it being opened."""
     found = []
@@ -57,6 +91,7 @@ def quiz_checks(quiz):
         problem = question_problem(q.n_choices, q.n_correct)
         if problem:
             found.append((ERROR, f"Question {number} (“{_short(q.text)}”) {problem}."))
+    found.extend(_question_set_checks(quiz, questions))
     if quiz.time_limit_minutes > quiz.open_minutes:
         found.append(
             (
@@ -89,6 +124,46 @@ def quiz_checks(quiz):
 
 def _hm(dt):
     return timezone.localtime(dt).strftime("%H:%M")
+
+
+def checkin_checks(quiz):
+    """What "Activities need check-in" means for this quiz today: [(level, text)].
+
+    Empty when the programme does not need check-in. Otherwise one INFO line with
+    today's number, and a WARNING when nobody could check in today, because then
+    no student could start. Kept out of quiz_checks(): it is about the day, not
+    about whether the quiz is put together properly.
+    """
+    workshop = quiz.workshop
+    if not workshop.activities_need_checkin:
+        return []
+    n = checked_in_counts([workshop])[workshop.pk]
+    found = [
+        (
+            INFO,
+            "Students must check in today before they can start this quiz. "
+            f"{n} student{' has' if n == 1 else 's have'} checked in today.",
+        )
+    ]
+    today = timezone.localdate()
+    if workshop.checkin_mode == Workshop.CHECKIN_OFF:
+        found.append(
+            (
+                WARNING,
+                f"Check-in is switched off for “{workshop.name}”, so nobody can check in "
+                "and no student could start this quiz. Choose a check-in mode there, or "
+                "switch off “Activities need check-in”.",
+            )
+        )
+    elif not workshop.starts_on <= today <= workshop.last_day:
+        found.append(
+            (
+                WARNING,
+                f"Check-in is not open today: “{workshop.name}” runs {workshop.date_label}. "
+                "Nobody can check in today, so no student could start this quiz.",
+            )
+        )
+    return found
 
 
 def entered_count(quiz):
@@ -165,6 +240,7 @@ def open_warnings(quiz):
                 f"student{' has' if entered == 1 else 's have'} entered; anyone who has not "
                 "entered cannot start."
             )
+    warnings += [text for level, text in checkin_checks(quiz) if level == WARNING]
     if quiz.is_live:
         warnings.append("This quiz is already open. Opening it again restarts its open window.")
     if not quiz.workshop.is_active:
@@ -257,6 +333,7 @@ def open_now_view(request, model_admin, quiz):
         f"Students can start straight away. The quiz stays open for {quiz.open_minutes} "
         f"minutes and each student gets {quiz.time_limit_minutes} minutes.",
     ]
+    notes += [text for level, text in checkin_checks(quiz) if level == INFO]
     return render(
         request,
         "admin/quiz/confirm.html",
@@ -594,8 +671,10 @@ def shift_quiz_dates(workshop, first_date):
                 quiz.entry_opens_at += timedelta(days=days)
             quiz.save(update_fields=["opens_at", "entry_opens_at"])
         if not workshop.quizzes.exclude(pk__in=[q.pk for q in quizzes]).exists():
+            if workshop.ends_on:  # an event of several days keeps its length
+                workshop.ends_on = first_date + (workshop.last_day - workshop.starts_on)
             workshop.starts_on = first_date
-            workshop.save(update_fields=["starts_on"])
+            workshop.save(update_fields=["starts_on", "ends_on"])
     return len(quizzes)
 
 
@@ -632,3 +711,113 @@ def shift_dates_view(request, model_admin, workshop):
         },
     )
 
+
+
+# ---------- check-in QR code ----------
+
+
+def checkin_scan_url(request, workshop):
+    """The full address a student's phone opens, with the code that is good right now.
+
+    Built from the request, so it carries the host and scheme the organiser is
+    using (behind the proxy too, when the forwarded-protocol setting is on).
+    """
+    url = reverse("checkin_scan", args=[workshop.slug])
+    code = workshop.current_code()
+    return request.build_absolute_uri(url + (f"?c={code}" if code else ""))
+
+
+def qr_svg(text):
+    """A QR code for `text` as inline SVG that scales to its box. Nothing is written to disk."""
+    import segno  # pure Python; only this page needs it
+
+    out = io.BytesIO()
+    segno.make(text, error="m").save(
+        out, kind="svg", scale=1, border=3, xmldecl=False, svgns=True, nl=False,
+        omitsize=True, dark="#000", light="#fff",
+    )
+    return mark_safe(out.getvalue().decode("utf-8"))
+
+
+def _checked_in_label(workshop):
+    n = checked_in_counts([workshop.pk])[workshop.pk]
+    return f"{n} checked in today"
+
+
+def checkin_qr_view(request, model_admin, workshop):
+    """The page with the QR code: to print (printed mode) or to leave on a screen (changing mode)."""
+    change_url = reverse("admin:quiz_workshop_change", args=[workshop.pk])
+    needs_code = workshop.checkin_needs_code
+    return render(
+        request,
+        "admin/quiz/checkin_qr.html",
+        {
+            **model_admin.admin_site.each_context(request),
+            "opts": model_admin.model._meta,
+            "title": f"Check-in QR for “{workshop.name}”",
+            "workshop": workshop,
+            "mode": workshop.checkin_mode,
+            "svg": qr_svg(checkin_scan_url(request, workshop)) if needs_code else "",
+            "seconds_left": workshop.checkin_seconds_left(),
+            "window": checkin_window_seconds(),
+            "count_label": _checked_in_label(workshop),
+            "open_today": workshop.checkin_open_today,
+            "code_url": reverse("admin:quiz_workshop_checkin_code", args=[workshop.pk]),
+            "new_code_url": reverse("admin:quiz_workshop_new_code_detail", args=[workshop.pk]),
+            "attendance_url": reverse("admin:quiz_attendance_changelist")
+            + f"?workshop__id__exact={workshop.pk}",
+            "setting_url": change_url + "#id_checkin_mode",
+            "back_url": change_url,
+        },
+    )
+
+
+def checkin_code_json(request, workshop):
+    """What the screen at the stall asks for every few seconds. Staff only (see admin.py)."""
+    if workshop.checkin_mode != Workshop.CHECKIN_ROTATING:
+        data = {"reload": True}  # the mode was changed: the page has to be drawn again
+    else:
+        data = {
+            "svg": qr_svg(checkin_scan_url(request, workshop)),
+            "seconds_left": workshop.checkin_seconds_left(),
+            "window": checkin_window_seconds(),
+            "count_label": _checked_in_label(workshop),
+        }
+    response = JsonResponse(data)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def new_code_view(request, model_admin, workshop):
+    """Replace the check-in secret, after a confirmation. Old codes stop working."""
+    back = reverse("admin:quiz_workshop_checkin_qr_detail", args=[workshop.pk])
+    if request.method == "POST" and request.POST.get("confirm") == "yes":
+        workshop.renew_checkin_secret()
+        messages.success(
+            request,
+            f"“{workshop.name}” has a new check-in code. Print the QR code again if you "
+            "use a printed one.",
+        )
+        return redirect(back)
+    return render(
+        request,
+        "admin/quiz/confirm.html",
+        {
+            **model_admin.admin_site.each_context(request),
+            "opts": model_admin.model._meta,
+            "title": f"Make a new check-in code for “{workshop.name}”?",
+            "notes": [
+                "Use this when the QR code or its link has been passed around. The code "
+                "changes straight away."
+            ],
+            "warnings": [
+                "Every QR code printed so far stops working. Print it again and replace "
+                "the posters at the stall."
+            ],
+            "after": "Students who have already checked in stay checked in.",
+            "submit_label": "Make a new code",
+            "cancel_label": "Keep the current code",
+            "danger": True,
+            "back_url": back,
+        },
+    )

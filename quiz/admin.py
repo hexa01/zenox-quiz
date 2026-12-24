@@ -1,14 +1,16 @@
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import Group
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, F, Q, Sum
+from django.db.models import Count, F, IntegerField, OuterRef, Q, Subquery, Sum
+from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
-from django.urls import reverse
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.text import Truncator
@@ -19,9 +21,12 @@ from unfold.enums import ActionVariant
 from unfold.forms import AdminPasswordChangeForm, UserChangeForm, UserCreationForm
 
 from . import staff_views
-from .exports import quiz_results_csv, workshop_results_csv
+from .exports import (
+    attendance_csv, quiz_results_csv, workshop_attendance_csv, workshop_results_csv,
+)
 from .models import (
-    Answer, Attempt, Choice, Question, Quiz, QuizEntry, Workshop, clear_leaderboard_cache,
+    Answer, Attempt, Attendance, Choice, Partner, Question, Quiz, QuizEntry, Workshop,
+    WorkshopPartner, clear_leaderboard_cache,
 )
 from .templatetags.quiz_extras import duration
 
@@ -156,6 +161,16 @@ class QuizAdmin(ModelAdmin):
                 "Nepal time. In class you can ignore the opening time and press “Open now”.",
             },
         ),
+        (
+            "Questions each student gets",
+            {
+                "fields": ["shuffle", "questions_per_student"],
+                "description": "Leave both as they are and every student gets all the "
+                "questions in the same order. For a quiz students take one after another "
+                "(a stall), shuffle and give each student some of a larger pool, for "
+                "example 10 of 30. A student's set is fixed when they press Start.",
+            },
+        ),
     ]
     inlines = [QuestionInline]
     warn_unsaved_form = True
@@ -286,6 +301,7 @@ class QuizAdmin(ModelAdmin):
                 "n_questions": obj.questions.count(),
                 "started": started,
                 "submitted": submitted,
+                "checkin_checks": staff_views.checkin_checks(obj),
             },
         )
 
@@ -602,18 +618,40 @@ def _unique_slug(base):
 
 
 def duplicate_workshop(workshop):
-    """Copy a workshop with its quizzes, questions and choices (never attempts or entries).
+    """Copy a workshop or event with its quizzes, questions and choices (never attempts or entries).
+
+    The check-in settings are copied ("Activities need check-in" too); the copy gets its own check-in secret (so the
+    original's QR codes do not work for it) and no attendance.
 
     The copy is inactive and its quizzes unpublished, so nothing shows to students
-    until an organiser has set the new dates.
+    until an organiser has set the new dates. An event keeps its venue, website,
+    texts, partners and length in days. The copy is never featured. Its cover is
+    the same stored file as the original's: files are not deleted when a record
+    is deleted or its cover is replaced, so neither can remove the other's picture.
     """
+    today = timezone.localdate()
     with transaction.atomic():
         copy = Workshop.objects.create(
             name=f"{workshop.name} (copy)"[:200],
             slug=_unique_slug(workshop.slug),
+            kind=workshop.kind,
             description=workshop.description,
-            starts_on=timezone.localdate(),
+            starts_on=today,
+            ends_on=today + (workshop.last_day - workshop.starts_on) if workshop.ends_on else None,
+            venue=workshop.venue,
+            website=workshop.website,
+            cover=workshop.cover.name or "",
+            partnership=workshop.partnership,
             is_active=False,
+            is_featured=False,
+            checkin_mode=workshop.checkin_mode,  # the secret is new: Workshop.save()
+            activities_need_checkin=workshop.activities_need_checkin,
+        )
+        WorkshopPartner.objects.bulk_create(
+            WorkshopPartner(
+                workshop=copy, partner_id=link.partner_id, role=link.role, order=link.order
+            )
+            for link in workshop.partner_links.all()
         )
         for quiz in workshop.quizzes.all():
             new_quiz = Quiz.objects.create(
@@ -626,6 +664,8 @@ def duplicate_workshop(workshop):
                 entry_minutes=quiz.entry_minutes,
                 open_minutes=quiz.open_minutes,
                 time_limit_minutes=quiz.time_limit_minutes,
+                shuffle=quiz.shuffle,
+                questions_per_student=quiz.questions_per_student,
                 is_published=False,
             )
             for question in quiz.questions.prefetch_related("choices"):
@@ -643,45 +683,164 @@ def duplicate_workshop(workshop):
     return copy
 
 
+class WorkshopPartnerInline(TabularInline):
+    model = WorkshopPartner
+    fields = ["partner", "role", "order"]
+    autocomplete_fields = ["partner"]
+    extra = 0
+    verbose_name = "partner"
+    verbose_name_plural = "Partners shown on the event page (add new ones under “Partners” first)"
+
+
 @admin.register(Workshop)
 class WorkshopAdmin(ModelAdmin):
-    list_display = ["name", "starts_on", "visibility", "quiz_count", "is_active"]
+    list_display = [
+        "name", "kind_label", "starts_on", "visibility", "featured", "quiz_count",
+        "attended_count", "is_active",
+    ]
     list_editable = ["is_active"]
-    list_filter = ["is_active"]
+    list_filter = ["kind", "is_active"]
     search_fields = ["name"]
     prepopulated_fields = {"slug": ["name"]}
-    inlines = [QuizInline]
+    fieldsets = [
+        (
+            None,
+            {
+                "fields": [
+                    "name", "slug", "kind", "description", "starts_on", "is_active",
+                    "is_featured",
+                ]
+            },
+        ),
+        (
+            "Event details",
+            {
+                "fields": ["ends_on", "venue", "website", "cover", "partnership"],
+                "description": "Only shown to students when the kind is “Event”. "
+                "A workshop can leave all of this empty.",
+            },
+        ),
+        (
+            "Check-in and attendance",
+            {
+                "fields": ["checkin_mode", "activities_need_checkin", "attendance_note"],
+                "description": "How students record that they came, on the days it runs. "
+                "Off: no check-in; a student still counts as attending when they enter or "
+                "start a quiz. Open: any logged-in student can press “Check in” on the page, "
+                "from anywhere. Printed QR code: they have to scan a code you print and put "
+                "up at the stall; the link in it can be forwarded. Changing QR code on a "
+                "screen: they scan a code on a phone or laptop at the stall that keeps "
+                "changing (every minute unless the server is set otherwise), so a forwarded "
+                "link stops working. With either QR code, scanning it is the check-in: there "
+                "is no button to press. Get the code from the “Check-in QR” button above. "
+                "Activities need check-in: a student has to check in that day before they "
+                "can enter or start a quiz here; a quiz they have already started can "
+                "always be finished.",
+            },
+        ),
+    ]
+    readonly_fields = ["attendance_note"]
+    inlines = [WorkshopPartnerInline, QuizInline]
     warn_unsaved_form = True
-    actions = ["duplicate", "shift_dates"]
+    actions = ["duplicate", "shift_dates", "feature"]
     actions_detail = [
         "standings_detail",
         "student_page_detail",
+        "checkin_qr_detail",
         "shift_dates_detail",
-        {"title": "More", "icon": "more_horiz", "items": ["export_detail", "duplicate_detail"]},
+        {
+            "title": "More",
+            "icon": "more_horiz",
+            "items": [
+                "feature_detail", "export_detail", "attendance_detail",
+                "attendance_csv_detail", "new_code_detail", "duplicate_detail",
+            ],
+        },
     ]
-    actions_row = ["standings_detail", "export_detail", "shift_dates_detail", "duplicate_detail"]
+    actions_row = [
+        "standings_detail", "export_detail", "checkin_qr_detail", "attendance_detail",
+        "shift_dates_detail", "feature_detail", "duplicate_detail",
+    ]
 
     def get_queryset(self, request):
-        return super().get_queryset(request).annotate(n_quizzes=Count("quizzes"))
+        # Students who attended, counted in the same query as the list (no query per row).
+        attended = (
+            Attendance.objects.filter(workshop=OuterRef("pk"), user__is_staff=False)
+            .order_by()
+            .values("workshop")
+            .annotate(n=Count("user", distinct=True))
+            .values("n")
+        )
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                n_quizzes=Count("quizzes"),
+                n_attended=Coalesce(Subquery(attended, output_field=IntegerField()), 0),
+            )
+        )
+
+    def get_urls(self):
+        # What the changing QR code on the stall's screen asks for. Not a button.
+        code = path(
+            "<path:object_id>/checkin-code/",
+            self.admin_site.admin_view(self.checkin_code_view),
+            name="quiz_workshop_checkin_code",
+        )
+        return [code] + super().get_urls()
+
+    def checkin_code_view(self, request, object_id):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        return staff_views.checkin_code_json(request, self._workshop(object_id))
 
     def get_form(self, request, obj=None, **kwargs):
         kwargs.setdefault(
             "help_texts",
             {
-                "slug": "Short name used in the workshop's web address, e.g. /w/genai-may/. "
-                "Filled in from the name; letters, numbers and dashes only.",
-                "is_active": "Students only see active workshops. Leave this off while you "
-                "are still preparing.",
-                "starts_on": "The first day of the workshop. Newer workshops are listed first.",
+                "slug": "Short name used in the web address, e.g. /w/genai-may/ for a "
+                "workshop or /events/aws-day/ for an event. Filled in from the name; "
+                "letters, numbers and dashes only.",
+                "kind": "An event gets a page under Events with its venue, cover picture "
+                "and partners. Quizzes and leaderboards work the same for both.",
+                "is_active": "Students only see active workshops and events. Leave this off "
+                "while you are still preparing.",
+                "is_featured": "Show this at the top of the home page. Only one can be "
+                "featured: switching it on here takes it off the others. It has to be "
+                "active to show.",
+                "starts_on": "The first day. Newer ones are listed first.",
+                "ends_on": "The last day of an event that runs for several days. Leave "
+                "empty for a single day.",
+                "venue": "Where the event takes place, e.g. the hall and the city.",
+                "website": "The official site of the event. Students get a link to it.",
+                "partnership": "A few sentences on how Zenox Academy takes part. Shown on "
+                "the event page under “About our partnership”. Plain text.",
+                "checkin_mode": "Students check in on this page of the site, on the days "
+                "between the first and the last day. Staff accounts are never counted.",
             },
         )
-        kwargs.setdefault("labels", {"is_active": "Active", "slug": "Web address name"})
+        kwargs.setdefault(
+            "labels",
+            {
+                "is_active": "Active",
+                "slug": "Web address name",
+                "is_featured": "Featured on the home page",
+                "ends_on": "Last day",
+                "website": "Official event site",
+                "cover": "Cover picture",
+                "partnership": "About our partnership",
+            },
+        )
         return super().get_form(request, obj, **kwargs)
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         field = super().formfield_for_dbfield(db_field, request, **kwargs)
         if db_field.name == "description":
             field.widget.attrs.update({"rows": 3})
+        if db_field.name == "partnership":
+            field.widget.attrs.update({"rows": 4})
+        if db_field.name == "checkin_mode":
+            field.required = False  # left out of a posted form, it stays "Off"
         return field
 
     def _workshop(self, object_id):
@@ -697,9 +856,37 @@ class WorkshopAdmin(ModelAdmin):
     def quiz_count(self, obj):
         return obj.n_quizzes
 
+    @admin.display(description="Attended", ordering="n_attended")
+    def attended_count(self, obj):
+        return obj.n_attended
+
+    @admin.display(description="Attendance")
+    def attendance_note(self, obj):
+        if not obj or not obj.pk:
+            return "Nobody yet. Save first."
+        today = timezone.localdate()
+        counts = Attendance.objects.filter(workshop=obj, user__is_staff=False).aggregate(
+            students=Count("user", distinct=True), today=Count("id", filter=Q(day=today))
+        )
+        return format_html(
+            '{} attended in all, {} recorded today. <a class="{}" href="{}">See who attended</a>',
+            _plural(counts["students"], "student"),
+            counts["today"],
+            LINK,
+            reverse("admin:quiz_attendance_changelist") + f"?workshop__id__exact={obj.pk}",
+        )
+
     @display(description="Students see it?", label={"Visible": "success", "Hidden": "warning"})
     def visibility(self, obj):
         return "Visible" if obj.is_active else "Hidden"
+
+    @display(description="Kind", ordering="kind", label={"Event": "info", "Workshop": "default"})
+    def kind_label(self, obj):
+        return obj.get_kind_display()
+
+    @display(description="Home page", ordering="is_featured", label={"Featured": "success"})
+    def featured(self, obj):
+        return "Featured" if obj.is_featured else ""
 
     # ----- buttons on the workshop page and in each row of the list -----
 
@@ -711,12 +898,79 @@ class WorkshopAdmin(ModelAdmin):
     @action(description="See the student page", icon="visibility", url_path="student-page",
             attrs={"target": "_blank"}, permissions=["view"])
     def student_page_detail(self, request, object_id):
-        return redirect("workshop_detail", slug=self._workshop(object_id).slug)
+        return redirect(self._workshop(object_id).get_absolute_url())
+
+    @action(description="Feature on home page", icon="star", url_path="feature",
+            permissions=["change"])
+    def feature_detail(self, request, object_id):
+        workshop = self._workshop(object_id)
+        back = reverse("admin:quiz_workshop_change", args=[workshop.pk])
+        if request.method != "POST":
+            # A link (GET) must never change anything: ask, then feature on the POST.
+            current = Workshop.objects.filter(is_featured=True).exclude(pk=workshop.pk).first()
+            notes = [
+                "It is shown in the panel at the top of the home page, with a button to "
+                "its page. Only one can be featured at a time."
+            ]
+            if current:
+                notes.append(f"“{current.name}” is featured now and will be replaced.")
+            return render(
+                request,
+                "admin/quiz/confirm.html",
+                {
+                    **self.admin_site.each_context(request),
+                    "opts": self.model._meta,
+                    "title": f"Feature “{workshop.name}” on the home page?",
+                    "notes": notes,
+                    "warnings": [] if workshop.is_active else [
+                        "This one is hidden from students. It shows on the home page once "
+                        "you make it active."
+                    ],
+                    "submit_label": "Feature on home page",
+                    "cancel_label": "Cancel",
+                    "back_url": back,
+                },
+            )
+        self._feature(request, workshop)
+        return redirect(back)
+
+    def _feature(self, request, workshop):
+        workshop.is_featured = True
+        workshop.save()  # Workshop.save() takes the others off the home page
+        self.message_user(
+            request,
+            f"“{workshop.name}” is now featured on the home page."
+            + ("" if workshop.is_active else " It is hidden, so make it active to show it."),
+            messages.SUCCESS,
+        )
 
     @action(description="Download standings (CSV)", icon="download", url_path="results-csv",
             permissions=["view"])
     def export_detail(self, request, object_id):
         return workshop_results_csv(self._workshop(object_id))
+
+    @action(description="Check-in QR", icon="qr_code_2", url_path="checkin-qr",
+            permissions=["view"])
+    def checkin_qr_detail(self, request, object_id):
+        return staff_views.checkin_qr_view(request, self, self._workshop(object_id))
+
+    @action(description="New check-in code", icon="autorenew", variant=ActionVariant.DANGER,
+            url_path="new-code", permissions=["change"])
+    def new_code_detail(self, request, object_id):
+        return staff_views.new_code_view(request, self, self._workshop(object_id))
+
+    @action(description="Who attended", icon="event_available", url_path="attendance",
+            permissions=["view"])
+    def attendance_detail(self, request, object_id):
+        return redirect(
+            reverse("admin:quiz_attendance_changelist")
+            + f"?workshop__id__exact={self._workshop(object_id).pk}"
+        )
+
+    @action(description="Download attendance (CSV)", icon="download",
+            url_path="attendance-csv", permissions=["view"])
+    def attendance_csv_detail(self, request, object_id):
+        return workshop_attendance_csv(self._workshop(object_id))
 
     @action(description="Move quiz dates", icon="event", url_path="shift-dates",
             permissions=["change"])
@@ -770,6 +1024,16 @@ class WorkshopAdmin(ModelAdmin):
             messages.SUCCESS,
         )
 
+    @admin.action(description="Feature on home page (one only)", permissions=["change"])
+    def feature(self, request, queryset):
+        if queryset.count() != 1:
+            self.message_user(
+                request, "Tick exactly one to feature it on the home page.", messages.WARNING
+            )
+            return None
+        # A plain object: the changelist queryset carries a count annotation.
+        self._feature(request, self._workshop(queryset.get().pk))
+
     @admin.action(description="Move quiz dates (one workshop)")
     def shift_dates(self, request, queryset):
         if queryset.count() != 1:
@@ -778,6 +1042,41 @@ class WorkshopAdmin(ModelAdmin):
             )
             return None
         return redirect("admin:quiz_workshop_shift_dates_detail", queryset.get().pk)
+
+
+@admin.register(Partner)
+class PartnerAdmin(ModelAdmin):
+    """Organisations shown on event pages. Attach one to an event on the event's own page."""
+
+    list_display = ["logo_thumb", "name", "url", "used_on"]
+    list_display_links = ["logo_thumb", "name"]
+    search_fields = ["name"]  # also what the partner box on the event page searches
+    fields = ["name", "logo", "url", "description"]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related("links__workshop")
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "description":
+            field.widget.attrs.update({"rows": 3})
+        return field
+
+    @admin.display(description="Logo")
+    def logo_thumb(self, obj):
+        if not obj.logo:
+            return "No logo yet"
+        return format_html(
+            '<img src="{}" alt="" width="96" height="48" loading="lazy" '
+            'style="width: 6rem; height: 3rem; object-fit: contain; background: #fff; '
+            'border-radius: 4px; padding: 2px">',
+            obj.logo.url,
+        )
+
+    @admin.display(description="Shown on")
+    def used_on(self, obj):
+        names = [link.workshop.name for link in obj.links.all()]
+        return ", ".join(names) if names else "Not attached to an event yet"
 
 
 @admin.register(Question)
@@ -1030,6 +1329,94 @@ class QuizEntryAdmin(ModelAdmin):
         return "Yes" if obj.n_attempts else "Not yet"
 
 
+class AttendanceForm(forms.ModelForm):
+    class Meta:
+        model = Attendance
+        fields = ["user", "workshop", "day"]
+
+    def clean_user(self):
+        user = self.cleaned_data["user"]
+        if user.is_staff:
+            raise ValidationError("Staff accounts are not counted for attendance.")
+        return user
+
+
+@admin.register(Attendance)
+class AttendanceAdmin(ModelAdmin):
+    """Who was at an event or workshop, one row per student per day.
+
+    Rows appear when a student checks in or takes part in a quiz. Add a student
+    here by hand when they were there but could not check in.
+    """
+
+    form = AttendanceForm
+    list_display = ["student", "email", "programme", "day", "recorded_at", "source_label"]
+    list_display_links = ["student"]
+    ordering = ["-created_at"]
+    list_filter = ["workshop", "day", "source"]
+    list_filter_submit = True
+    list_select_related = ["user", "workshop"]
+    search_fields = ["user__username", "user__first_name", "user__last_name", "user__email"]
+    search_help_text = "Search by student name or email."
+    autocomplete_fields = ["user", "workshop"]
+    fields = ["user", "workshop", "day"]
+    actions = ["export_csv"]
+
+    def get_form(self, request, obj=None, **kwargs):
+        kwargs.setdefault("labels", {"user": "Student", "workshop": "Event or workshop"})
+        kwargs.setdefault(
+            "help_texts",
+            {
+                "user": "Type part of the name or email.",
+                "workshop": "Type part of its name.",
+                "day": "The day they were there. One row per student per day.",
+            },
+        )
+        return super().get_form(request, obj, **kwargs)
+
+    def get_readonly_fields(self, request, obj=None):
+        # A record is added or deleted, never rewritten.
+        return ["user", "workshop", "day", "source", "created_at"] if obj else []
+
+    def get_fields(self, request, obj=None):
+        return ["user", "workshop", "day", "source", "created_at"] if obj else self.fields
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.source = Attendance.STAFF  # added by hand
+        super().save_model(request, obj, form, change)
+
+    @admin.display(description="Student", ordering="user__first_name")
+    def student(self, obj):
+        return obj.user.first_name or obj.user.username
+
+    @admin.display(description="Email", ordering="user__username")
+    def email(self, obj):
+        return obj.user.email or obj.user.username
+
+    @admin.display(description="Event or workshop", ordering="workshop__name")
+    def programme(self, obj):
+        return Truncator(obj.workshop.name).chars(40)
+
+    @admin.display(description="Time", ordering="created_at")
+    def recorded_at(self, obj):
+        return timezone.localtime(obj.created_at).strftime("%a %d %b %Y, %H:%M")
+
+    @display(
+        description="How",
+        ordering="source",
+        label={"Checked in": "success", "Took part in a quiz": "info",
+               "Added by an organiser": "warning"},
+    )
+    def source_label(self, obj):
+        return obj.get_source_display()
+
+    @admin.action(description="Download attendance (CSV)")
+    def export_csv(self, request, queryset):
+        # A plain queryset of the ticked rows (the list's own is ordered and joined).
+        return attendance_csv(Attendance.objects.filter(pk__in=queryset.values("pk")))
+
+
 admin.site.unregister(User)
 admin.site.unregister(Group)  # organisers don't need permission groups
 
@@ -1045,6 +1432,25 @@ class StudentCreationForm(UserCreationForm):
         return super().clean_username().strip().lower()
 
 
+class SignupSourceFilter(admin.SimpleListFilter):
+    """Students by the event or workshop whose page they signed up from."""
+
+    title = "signed up from"
+    parameter_name = "from"
+
+    def lookups(self, request, model_admin):
+        rows = Workshop.objects.filter(signups__isnull=False).distinct().order_by("-starts_on")
+        return [(str(w.pk), w.name) for w in rows] + [("none", "Home page (no event)")]
+
+    def queryset(self, request, queryset):
+        value = self.value()
+        if value == "none":
+            return queryset.filter(signup_source__isnull=False, signup_source__workshop__isnull=True)
+        if value and value.isdigit():
+            return queryset.filter(signup_source__workshop_id=int(value))
+        return queryset
+
+
 @admin.register(User)
 class StudentAdmin(BaseUserAdmin, ModelAdmin):
     """Students and staff. Reset a forgotten password from the student's page."""
@@ -1054,10 +1460,19 @@ class StudentAdmin(BaseUserAdmin, ModelAdmin):
     change_password_form = AdminPasswordChangeForm
 
     list_display = [
-        "full_name", "email_address", "date_joined", "quizzes_submitted", "total_score", "is_staff",
+        "full_name", "email_address", "signed_up_from", "date_joined", "quizzes_submitted",
+        "total_score", "is_staff",
     ]
     list_display_links = ["full_name", "email_address"]
-    list_filter = ["is_staff", "is_active"]
+    list_filter = [SignupSourceFilter, "is_staff", "is_active"]
+    list_select_related = ["signup_source__workshop"]
+
+    @admin.display(description="Signed up from", ordering="signup_source__workshop__name")
+    def signed_up_from(self, obj):
+        source = getattr(obj, "signup_source", None)
+        if source is None:
+            return "–"
+        return source.workshop.name if source.workshop else "Home page"
     list_filter_submit = True
     search_fields = ["first_name", "last_name", "email", "username"]
     search_help_text = "Search by name or email."

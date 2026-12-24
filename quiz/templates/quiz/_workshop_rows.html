@@ -1,0 +1,19 @@
+{% comment %}The rows of the workshops list. Needs: workshops, dicts of {workshop, status, n_quizzes, next_quiz}.{% endcomment %}
+<ul class="ws-rows">
+  {% for item in workshops %}{% with w=item.workshop next=item.next_quiz %}{% if w.slug %}
+  <li class="ws-row">
+    <div class="ws-main">
+      <div class="head">
+        <h3><a href="{{ w.get_absolute_url }}">{{ w.name }}</a></h3>
+        {% if item.status == 'live' %}<span class="chip live">Live now</span>
+        {% elif item.status == 'entry' %}<span class="chip entry">Entry open</span>
+        {% elif item.status == 'upcoming' %}<span class="chip upcoming">Upcoming</span>
+        {% elif item.status == 'finished' %}<span class="chip closed">Finished</span>
+        {% else %}<span class="chip">No quizzes yet</span>{% endif %}
+      </div>
+      <p class="ws-next">{% include "quiz/_next_line.html" with status=item.status n_quizzes=item.n_quizzes %}</p>
+    </div>
+    {% include "quiz/icons/chevron.html" %}
+  </li>
+  {% endif %}{% endwith %}{% endfor %}
+</ul>

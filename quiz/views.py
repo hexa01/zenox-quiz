@@ -6,12 +6,13 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.views import LoginView
+from django.contrib.auth.views import LoginView, redirect_to_login
 from django.db import IntegrityError, transaction
 from django.core.cache import cache
 from django.db.models import Count, Max, Q, Sum
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import Resolver404, resolve
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.csrf import csrf_failure as default_csrf_failure
@@ -22,6 +23,8 @@ from .forms import EmailLoginForm, ImportQuestionsForm, SignupForm, parse_questi
 from .models import (
     Answer,
     Attempt,
+    Attendance,
+    attended_today_ids,
     Choice,
     Question,
     Quiz,
@@ -32,7 +35,9 @@ from .models import (
     entered_cache_key,
     in_progress_cache_key,
     leaderboard_cache_key,
+    mark_attended,
     standings_cache_key,
+    SignupSource,
 )
 
 User = get_user_model()
@@ -65,6 +70,7 @@ def _my_attempt(request, quiz):
 
 ENTRY_NOT_OPEN = "Entry hasn't opened yet."
 ENTRY_OVER = "Entry for this quiz is over."
+CHECKIN_REQUIRED = "Check in at the Zenox stall to play."
 
 
 def _entered_ids(user, quizzes, attempts=()):
@@ -98,14 +104,36 @@ def _n_entered(quiz):
     )
 
 
-def _enter(user, quiz):
-    """Record that the user entered the quiz. Safe to call twice or from two requests."""
+def _took_part(user, quiz):
+    """Entering or starting a quiz counts as attending its programme that day.
+
+    Called after the entry or the attempt is safely stored, in its own savepoint,
+    and it swallows every error: attendance must never stop a student taking a quiz.
+
+    Not when the programme's activities need check-in: there the scan at the stall
+    is the attendance, and a quiz (e.g. an attempt carried over midnight, or one
+    started before the setting was switched on) must not stand in for it.
+    """
+    if quiz.workshop.activities_need_checkin:
+        return
     try:
         with transaction.atomic():
-            QuizEntry.objects.get_or_create(user=user, quiz=quiz)
+            mark_attended(user, quiz.workshop, Attendance.QUIZ)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _enter(user, quiz):
+    """Record that the user entered the quiz. Safe to call twice or from two requests."""
+    created = False
+    try:
+        with transaction.atomic():
+            _, created = QuizEntry.objects.get_or_create(user=user, quiz=quiz)
     except IntegrityError:
         pass  # the other request created it
     cache.delete(entered_cache_key(quiz.pk))
+    if created:
+        _took_part(user, quiz)
 
 
 def _locked_attempt(request, quiz):
@@ -226,21 +254,58 @@ class EmailLoginView(LoginView):
     authentication_form = EmailLoginForm
     redirect_authenticated_user = True
 
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        _finish_pending_checkins(self.request)
+        return response
+
+
+def _signup_workshop(source, next_url):
+    """The event or workshop a signup came from, or None.
+
+    `source` is the slug the Sign up link carried (?from=). Without it, the page
+    the student is headed back to (?next=) tells us: a quiz, or a programme page.
+    """
+    if source:
+        return Workshop.objects.filter(slug=source[:80], is_active=True).first()
+    if not next_url:
+        return None
+    try:
+        match = resolve(next_url.split("?")[0].split("#")[0])
+    except Resolver404:
+        return None
+    if "slug" in match.kwargs:
+        return Workshop.objects.filter(slug=match.kwargs["slug"], is_active=True).first()
+    if match.url_name and match.url_name.startswith("quiz_") and "pk" in match.kwargs:
+        quiz = Quiz.objects.filter(pk=match.kwargs["pk"]).select_related("workshop").first()
+        return quiz.workshop if quiz else None
+    return None
+
 
 def signup(request):
     if request.user.is_authenticated:
         return redirect("home")
     form = SignupForm(request.POST or None)
+    data = request.POST if request.method == "POST" else request.GET
+    next_url = _safe_next(request, data.get("next")) or ""
+    source = (data.get("from") or "").strip()
     if request.method == "POST" and form.is_valid():
         try:
             user = form.save()
         except IntegrityError:
             form.add_error("email", "An account with this email already exists. Log in instead.")
         else:
+            # Which event or workshop brought this student in. Never blocks the signup.
+            try:
+                SignupSource.objects.create(user=user, workshop=_signup_workshop(source, next_url))
+            except Exception:  # noqa: BLE001
+                pass
             login(request, user)
-            return redirect(_safe_next(request, request.POST.get("next")) or "home")
-    next_url = _safe_next(request, request.POST.get("next") or request.GET.get("next")) or ""
-    return render(request, "registration/signup.html", {"form": form, "next": next_url})
+            _finish_pending_checkins(request)
+            return redirect(next_url or "home")
+    return render(
+        request, "registration/signup.html", {"form": form, "next": next_url, "source": source}
+    )
 
 
 def csrf_failure(request, reason=""):
@@ -275,11 +340,35 @@ def _next_event(quiz):
 
 
 def _active_workshops():
+    """Every active programme: workshops and events."""
     return list(Workshop.objects.filter(is_active=True))
 
 
+def _home_is_hub(active):
+    """True when "/" is the hub (events and workshops) rather than one workshop's page.
+
+    One active workshop and nothing else keeps its page as the home page; so
+    does an empty site. Anything more, or an event, gets the hub.
+    """
+    return len(active) > 1 or any(w.is_event for w in active)
+
+
+def _still_running(workshops):
+    """Those of `workshops` that are not over: their dates have not passed, or a
+    published quiz is still open or yet to open. One query."""
+    if not workshops:
+        return []
+    now = timezone.now()
+    open_ids = {
+        q.workshop_id
+        for q in Quiz.objects.filter(workshop__in=workshops, is_published=True)
+        if q.closes_at > now
+    }
+    return [w for w in workshops if w.pk in open_ids or w.phase != "finished"]
+
+
 def _workshop_page(request, workshop, active=None):
-    """Home page for one workshop (None when no workshop exists yet)."""
+    """Home page for one workshop or event (None when no workshop exists yet)."""
     quizzes = []
     if workshop is not None:
         quizzes = list(
@@ -289,6 +378,7 @@ def _workshop_page(request, workshop, active=None):
         )
         for q in quizzes:
             q.workshop = workshop
+            q.n_questions = q.questions_each(q.n_questions)  # what one student answers
     mine = {}
     if request.user.is_authenticated and quizzes:
         mine = {
@@ -297,17 +387,25 @@ def _workshop_page(request, workshop, active=None):
         }
     entered_ids = _entered_ids(request.user, quizzes, mine.values())
     entry = {q.id: _entry_info(request.user, q, entered_ids) for q in quizzes}
+    is_event = workshop is not None and workshop.is_event
+    day_numbers = sorted({q.day for q in quizzes})
+    # A single-day event has one group of activities: "Day 1" would say nothing.
+    show_day_labels = not is_event or workshop.is_multi_day or day_numbers != [1]
     days = [
         {
             "day": day,
             "label": f"Day {day}",
+            "show_label": show_day_labels,
+            # Events: the calendar date of this day. Workshops keep showing the
+            # date of the day's first quiz (the template reads it from the quiz).
+            "date": workshop.day_date(day) if is_event else None,
             "items": [
                 {"quiz": q, "attempt": mine.get(q.id), **entry[q.id]}
                 for q in quizzes
                 if q.day == day
             ],
         }
-        for day in sorted({q.day for q in quizzes})
+        for day in day_numbers
     ]
     # The quiz to put front and centre: whatever is live; otherwise one whose entry
     # is open now; otherwise the next thing to happen (an entry or a quiz opening).
@@ -324,30 +422,285 @@ def _workshop_page(request, workshop, active=None):
     featured = (live_open or entering or live_missed or upcoming or [None])[0]
     if active is None:
         active = _active_workshops()
+    # Back from logging in or signing up after a scan: that scan is the check-in.
+    _finish_checkin(request, workshop)
+    # After that, so a check-in finished by this very request unlocks the page.
+    checkin_state = _checkin_state(request, workshop)
+    locked = _locked_for(request, workshop, checkin_state)
+    for group in days:
+        for item in group["items"]:
+            item["locked"] = locked
+    partners = []
+    if is_event:
+        partners = list(workshop.partner_links.select_related("partner"))
     return render(
         request,
         "quiz/home.html",
         {
             "workshop": workshop,
-            "other_workshops": [w for w in active if workshop is None or w.pk != workshop.pk],
-            # True when "/" is the list of workshops rather than this page.
-            "multiple_workshops": len(active) > 1,
+            # Only what is still to come: finished ones are on the Events and
+            # Workshops lists, not under every other programme's page.
+            "other_workshops": _still_running(
+                [w for w in active if workshop is None or w.pk != workshop.pk]
+            ),
+            # True when "/" is the hub rather than this page.
+            "multiple_workshops": _home_is_hub(active),
             "days": days,
             "featured": featured,
             "featured_attempt": mine.get(featured.id) if featured else None,
             "featured_entry_state": entry[featured.id]["entry_state"] if featured else None,
             "any_closed": any(q.status == "closed" for q in quizzes),
+            # Events only: the WorkshopPartner links, each with its partner loaded.
+            "partners": partners,
+            # The check-in block: {"state": hidden | not_today | scan | login | ready
+            # | done | staff, ...}. See _checkin_state().
+            "checkin": checkin_state,
+            # "Activities need check-in" and this visitor is not checked in today:
+            # they can look, but quiz_start and quiz_enter will refuse. The same
+            # value is on every item of days[].items as "locked".
+            "locked": locked,
+            "featured_locked": locked and featured is not None,
         },
     )
 
 
+# ---------- check-in ----------
+
+CHECKIN_PASS_SECONDS = 15 * 60  # how long a scan stays good, e.g. while signing up
+CHECKIN_SESSION_KEY = "checkin"
+CHECKIN_EXPIRED = "That check-in code has expired. Scan the code at the stall again."
+CHECKIN_SCAN_FIRST = "Scan the QR code at the Zenox stall to check in."
+CHECKIN_STAFF = "Staff accounts are not counted, so nothing was recorded."
+
+
+def _checkin_passes(request):
+    """{slug: expiry} of the scans in this browser session that are still good."""
+    passes = request.session.get(CHECKIN_SESSION_KEY)
+    if not isinstance(passes, dict):
+        return {}
+    now = timezone.now().timestamp()
+    return {
+        slug: expiry
+        for slug, expiry in passes.items()
+        if isinstance(expiry, (int, float)) and expiry > now
+    }
+
+
+def _has_checkin_pass(request, workshop):
+    return workshop.slug in _checkin_passes(request)
+
+
+def _set_checkin_pass(request, workshop, granted):
+    passes = _checkin_passes(request)  # drops the ones that ran out
+    if granted:
+        passes[workshop.slug] = int(timezone.now().timestamp()) + CHECKIN_PASS_SECONDS
+    else:
+        passes.pop(workshop.slug, None)
+    if passes:
+        request.session[CHECKIN_SESSION_KEY] = passes
+    elif CHECKIN_SESSION_KEY in request.session:
+        del request.session[CHECKIN_SESSION_KEY]
+
+
+def _checkin_state(request, workshop):
+    """What the check-in block on a programme page shows to this visitor.
+
+    hidden     check-in is off, the programme is hidden or over, or there is none
+    not_today  it has not started: carries `opens_on`, the first day
+    staff      a staff account: never counted, so there is nothing to press
+    done       already recorded today (by a check-in, a quiz or an organiser): `at`
+    scan       a QR code is needed and has not been scanned (scanning checks in)
+    login      logged out, and either scanned the code or no code is needed:
+               logging in or signing up finishes it
+    ready      "open" mode only: may press "Check in"
+
+    Counted per day: yesterday's check-in says nothing about today.
+    """
+    hidden = {"state": "hidden"}
+    if workshop is None or not workshop.is_active or workshop.checkin_mode == Workshop.CHECKIN_OFF:
+        return hidden
+    today = timezone.localdate()
+    if today > workshop.last_day:
+        return hidden
+    if today < workshop.starts_on:
+        return {"state": "not_today", "opens_on": workshop.starts_on}
+    user = request.user
+    if user.is_authenticated:
+        if user.is_staff:
+            return {"state": "staff"}
+        row = Attendance.objects.filter(user=user, workshop=workshop, day=today).first()
+        if row is not None:
+            return {"state": "done", "at": row.created_at}
+    if workshop.checkin_needs_code:
+        # A logged-in student with a pass was checked in by _finish_checkin already.
+        waiting = not user.is_authenticated and _has_checkin_pass(request, workshop)
+        return {"state": "login" if waiting else "scan"}
+    return {"state": "ready" if user.is_authenticated else "login"}
+
+
+def _locked_for(request, workshop, checkin_state=None):
+    """Workshop.is_locked_for() for this visitor; False when there is no workshop.
+
+    `checkin_state` is _checkin_state()'s answer when the caller has it: it
+    already says whether the student is recorded today, which saves the query.
+    """
+    if workshop is None:
+        return False
+    attended = None
+    state = (checkin_state or {}).get("state")
+    if state == "done":
+        attended = True
+    elif state in ("scan", "login", "ready"):
+        attended = False
+    return workshop.is_locked_for(request.user, attended)
+
+
+def _checkin_refusal(request, quiz):
+    """The check-in lock on starting and entering: None, or the redirect that refuses.
+
+    With "Activities need check-in" a student needs today's check-in before they
+    can enter or start a quiz of that programme. This is an extra refusal only:
+    whoever passes still has to pass the entry rules. An attempt that already
+    exists is never locked out (take, autosave, submit and review do not ask).
+    """
+    workshop = quiz.workshop
+    if not workshop.is_locked_for(request.user):
+        return None
+    messages.error(request, CHECKIN_REQUIRED)
+    return redirect(workshop.get_absolute_url())
+
+
+def _record_checkin(request, workshop):
+    """Record today's check-in for the logged-in student and say so. Uses up the pass."""
+    today = timezone.localdate()
+    already = Attendance.objects.filter(user=request.user, workshop=workshop, day=today).exists()
+    if not already:
+        mark_attended(request.user, workshop, Attendance.CHECKIN, today)
+    _set_checkin_pass(request, workshop, False)
+    if already:
+        messages.info(request, "You're already checked in.")
+    else:
+        messages.success(request, "You're checked in.")
+
+
+def _finish_checkin(request, workshop):
+    """A student who scanned before logging in is checked in when they come back.
+
+    Called by the programme page: logging in or signing up returns there (?next=),
+    and the scan's pass is still in the session. Does nothing for anyone else.
+    """
+    user = request.user
+    if (
+        workshop is None
+        or not user.is_authenticated
+        or user.is_staff
+        or not workshop.checkin_needs_code
+        or not _has_checkin_pass(request, workshop)
+        or not workshop.checkin_open_today
+    ):
+        return
+    _record_checkin(request, workshop)
+
+
+def _finish_pending_checkins(request):
+    """Right after logging in or signing up: finish any check-in the visitor
+    scanned for beforehand, whichever link they used to get to the form (the
+    navbar's Log in does not lead back to the event page)."""
+    try:
+        slugs = list(request.session.get(CHECKIN_SESSION_KEY) or {})
+        for workshop in Workshop.objects.filter(slug__in=slugs, is_active=True):
+            _finish_checkin(request, workshop)
+    except Exception:  # noqa: BLE001 - never let attendance block a login
+        pass
+
+
+def checkin(request, slug):
+    """The address in the QR code (GET, ?c=<code>) and the "Check in" button (POST).
+
+    Scanning is the check-in. A logged-in student who opens the address with a
+    code that is good right now is recorded there and then. This is a GET that
+    stores something, on purpose: the code is the permission, the result is the
+    same however often it is repeated, and it only ever helps the person whose
+    session it is. Link previews and prefetchers carry no login, so they record
+    nothing.
+
+    A visitor who is not logged in gets a pass in the session instead, good for
+    CHECKIN_PASS_SECONDS. It survives logging in or signing up, and the programme
+    page finishes the check-in when they come back (_finish_checkin). Either way
+    the visitor lands on the programme page with the code gone from the address.
+    """
+    workshop = _visible_workshop(request, slug)
+    page = workshop.get_absolute_url()
+    if request.method == "POST":
+        return _checkin_post(request, workshop, page)
+    if not workshop.checkin_open_today:
+        if workshop.checkin_mode != Workshop.CHECKIN_OFF and workshop.is_active:
+            if timezone.localdate() < workshop.starts_on:
+                first = workshop.starts_on
+                messages.info(request, f"Check-in opens on {first:%a} {first.day} {first:%b}.")
+            else:
+                messages.info(request, "Check-in for this event is over.")
+        else:
+            messages.info(request, "Check-in is not open here.")
+        return redirect(page)
+    if not workshop.checkin_needs_code:
+        return redirect(page)  # open mode: the page has the button
+    code = request.GET.get("c")
+    if code is None:
+        return redirect(page)  # the bare address: the page says to scan the code
+    if not workshop.code_is_valid(code):
+        messages.error(request, CHECKIN_EXPIRED)
+        return redirect(page)
+    user = request.user
+    if not user.is_authenticated:
+        _set_checkin_pass(request, workshop, True)
+    elif user.is_staff:
+        messages.info(request, CHECKIN_STAFF)
+    else:
+        _record_checkin(request, workshop)
+    return redirect(page)
+
+
+def _checkin_post(request, workshop, page):
+    user = request.user
+    if not user.is_authenticated:
+        return redirect_to_login(page)
+    if not workshop.checkin_open_today:
+        messages.error(request, "Check-in is not open right now.")
+        return redirect(page)
+    if user.is_staff:
+        messages.info(request, CHECKIN_STAFF)
+        return redirect(page)
+    today = timezone.localdate()
+    attended = Attendance.objects.filter(user=user, workshop=workshop, day=today).exists()
+    if not attended and workshop.checkin_needs_code and not _has_checkin_pass(request, workshop):
+        messages.error(request, CHECKIN_SCAN_FIRST)
+        return redirect(page)
+    _record_checkin(request, workshop)
+    return redirect(page)
+
+
 _STATUS_ORDER = {"live": 0, "entry": 1, "upcoming": 2, "finished": 3, "empty": 4}
+_PHASE_ORDER = {"today": 0, "upcoming": 1, "finished": 2}
+
+
+def _event_order(card):
+    """Events: on today first, then upcoming soonest first, then finished most recent first."""
+    workshop = card["workshop"]
+    phase = workshop.phase
+    day = workshop.starts_on.toordinal()
+    if phase == "finished":
+        return (_PHASE_ORDER[phase], -workshop.last_day.toordinal(), -day, -workshop.pk)
+    return (_PHASE_ORDER[phase], day, workshop.pk)
 
 
 def _workshops_context(request, active):
-    """Context of the workshops index: every active workshop and what is open now.
+    """Context of the hub: every active workshop and event, and what is open now.
 
-    A fixed number of queries however many workshops and quizzes there are.
+    `workshops` are the workshops only and `events` the events, as dicts of
+    {workshop, status, n_quizzes, next_quiz}; `featured_programme` is the dict of
+    the one marked "featured" in the admin, or None.
+    A fixed number of queries however many programmes and quizzes there are.
     """
     now = timezone.now()
     by_id = {w.pk: w for w in active}
@@ -400,7 +753,9 @@ def _workshops_context(request, active):
         # finished and empty: most recent start date first
         return (_STATUS_ORDER[card["status"]], when, -workshop.starts_on.toordinal(), -workshop.pk)
 
-    cards.sort(key=order)
+    featured = [c for c in cards if c["workshop"].is_featured]
+    events = sorted((c for c in cards if c["workshop"].is_event), key=_event_order)
+    cards = sorted((c for c in cards if not c["workshop"].is_event), key=order)
     live_quizzes.sort(key=lambda q: (q.opens_at, q.id), reverse=True)
     entry_quizzes.sort(key=lambda q: (q.entry_closes_at, q.id))
     mine = {}
@@ -412,34 +767,82 @@ def _workshops_context(request, active):
             )
         }
     entered_ids = _entered_ids(request.user, live_quizzes + entry_quizzes, mine.values())
+    # "Activities need check-in": which of these quizzes this visitor cannot start
+    # or enter yet. One query for all of them, and none when nothing needs it.
+    user = request.user
+    gated = {
+        q.workshop_id
+        for q in live_quizzes + entry_quizzes
+        if q.workshop.activities_need_checkin
+    }
+    attended = set()
+    if gated and user.is_authenticated and not user.is_staff:
+        attended = attended_today_ids(user, gated)
+
+    def locked(quiz):
+        return quiz.workshop.is_locked_for(user, quiz.workshop_id in attended)
+
     items = []
     for quiz in live_quizzes:
         attempt = mine.get(quiz.id)
         if attempt:
             attempt.quiz, attempt.user = quiz, request.user
         items.append(
-            {"quiz": quiz, "attempt": attempt, **_entry_info(request.user, quiz, entered_ids)}
+            {
+                "quiz": quiz,
+                "attempt": attempt,
+                "locked": locked(quiz),
+                **_entry_info(request.user, quiz, entered_ids),
+            }
         )
     return {
         "workshops": cards,
+        "events": events,
+        "featured_programme": (
+            {k: featured[0][k] for k in ("workshop", "status", "next_quiz")} if featured else None
+        ),
         "live_quizzes": items,
         "entry_quizzes": [
-            {"quiz": quiz, **_entry_info(request.user, quiz, entered_ids)}
+            {"quiz": quiz, "locked": locked(quiz), **_entry_info(request.user, quiz, entered_ids)}
             for quiz in entry_quizzes
         ],
     }
 
 
 def home(request):
-    """One active workshop: its page. Several: the list of workshops."""
+    """One active workshop: its page. Several, or any event: the hub."""
     active = _active_workshops()
-    if len(active) > 1:
+    if _home_is_hub(active):
         return render(request, "quiz/workshops.html", _workshops_context(request, active))
     return _workshop_page(request, active[0] if active else None, active)
 
 
+def events(request):
+    """Every active event: on today, then coming up, then finished."""
+    active = [w for w in _active_workshops() if w.is_event]
+    context = _workshops_context(request, active)
+    return render(request, "quiz/events.html", {"events": context["events"]})
+
+
+def workshops(request):
+    """Every active workshop (events have their own list)."""
+    active = [w for w in _active_workshops() if not w.is_event]
+    context = _workshops_context(request, active)
+    return render(request, "quiz/workshop_list.html", {"workshops": context["workshops"]})
+
+
 def workshop_detail(request, slug):
-    return _workshop_page(request, _visible_workshop(request, slug))
+    workshop = _visible_workshop(request, slug)
+    if workshop.is_event:
+        return redirect("event_detail", slug=workshop.slug)
+    return _workshop_page(request, workshop)
+
+
+def event_detail(request, slug):
+    workshop = _visible_workshop(request, slug)
+    if not workshop.is_event:
+        return redirect("workshop_detail", slug=workshop.slug)
+    return _workshop_page(request, workshop)
 
 
 def quiz_detail(request, pk):
@@ -447,6 +850,7 @@ def quiz_detail(request, pk):
     quiz.finalize_expired()
     attempt = _my_attempt(request, quiz)
     entered_ids = _entered_ids(request.user, [quiz], [attempt] if attempt else [])
+    checkin_state = _checkin_state(request, quiz.workshop)
     return render(
         request,
         "quiz/quiz_detail.html",
@@ -455,8 +859,12 @@ def quiz_detail(request, pk):
             "attempt": attempt,
             **_entry_info(request.user, quiz, entered_ids),
             "n_entered": _n_entered(quiz),
-            "n_questions": quiz.questions.count(),
+            "n_questions": quiz.questions_each(quiz.questions.count()),
             "top": _ranked(quiz, limit=5),
+            # The same two as on the programme page: whether starting and entering
+            # are locked for this visitor, and how they can check in.
+            "locked": _locked_for(request, quiz.workshop, checkin_state),
+            "checkin": checkin_state,
         },
     )
 
@@ -466,6 +874,9 @@ def quiz_enter(request, pk):
     """Enter a quiz during its entry window. Entering is what lets a student start it later."""
     quiz = _visible_quiz(request, pk)
     if request.method == "POST" and quiz.requires_entry:
+        refusal = _checkin_refusal(request, quiz)
+        if refusal is not None:
+            return refusal
         status = quiz.entry_status
         if status == "open":
             _enter(request.user, quiz)
@@ -474,12 +885,26 @@ def quiz_enter(request, pk):
     return redirect("quiz_detail", pk=pk)
 
 
-def _may_start(request, quiz):
-    """Entry check for starting: True, or False after leaving a message.
+def _start_refusal(request, quiz):
+    """The gate for starting: None, or a redirect after leaving a message.
 
     The only way to get an Attempt is quiz_start, so this is the one gate:
     take, autosave and submit all need an attempt that already exists.
+    First the check-in lock, then the entry rules; passing the first never
+    lets anyone past the second.
     """
+    if Attempt.objects.filter(user=request.user, quiz=quiz).exists():
+        return None  # already started: never locked out, by check-in or by entry
+    refusal = _checkin_refusal(request, quiz)
+    if refusal is not None:
+        return refusal
+    if _may_start(request, quiz):
+        return None
+    return redirect("quiz_detail", pk=quiz.pk)
+
+
+def _may_start(request, quiz):
+    """Entry check for starting: True, or False after leaving a message."""
     if not quiz.requires_entry or request.user.is_staff:
         return True
     if QuizEntry.objects.filter(user=request.user, quiz=quiz).exists():
@@ -506,13 +931,24 @@ def quiz_start(request, pk):
     if not quiz.questions.exists():
         messages.error(request, "This quiz has no questions yet.")
         return redirect("quiz_detail", pk=pk)
-    if not _may_start(request, quiz):
-        return redirect("quiz_detail", pk=pk)
+    refusal = _start_refusal(request, quiz)
+    if refusal is not None:
+        return refusal
+    created = False
     try:
         with transaction.atomic():
-            Attempt.objects.get_or_create(user=request.user, quiz=quiz)
+            # The student's question set is drawn here, once, and never again.
+            _, created = Attempt.objects.get_or_create(
+                user=request.user, quiz=quiz,
+                defaults={
+                    "question_ids": quiz.draw_question_ids(),
+                    "choices_shuffled": quiz.shuffle,
+                },
+            )
     except IntegrityError:
         pass  # double-click: the attempt already exists
+    if created:
+        _took_part(request.user, quiz)
     return redirect("quiz_take", pk=pk)
 
 
@@ -529,19 +965,22 @@ def quiz_take(request, pk):
 
     picked = dict(attempt.answers.values_list("question_id", "choice_id"))
     questions = [
-        {"q": q, "choices": list(q.choices.all()), "picked": picked.get(q.id)}
-        for q in quiz.questions.prefetch_related("choices")
+        {"q": q, "choices": attempt.choices_of(q), "picked": picked.get(q.id)}
+        for q in attempt.questions()
     ]
+    n_answered = sum(1 for item in questions if item["picked"])
     return render(
         request,
         "quiz/take.html",
-        {"quiz": quiz, "attempt": attempt, "questions": questions, "n_answered": len(picked)},
+        {"quiz": quiz, "attempt": attempt, "questions": questions, "n_answered": n_answered},
     )
 
 
 def _store_answer(attempt, question_id, choice_id):
     if not (0 < question_id < 2**31 and 0 < choice_id < 2**31):
         return False
+    if not attempt.may_answer(question_id):
+        return False  # not one of this student's questions
     choice = Choice.objects.filter(
         pk=choice_id, question_id=question_id, question__quiz_id=attempt.quiz_id
     ).first()
@@ -627,8 +1066,11 @@ def quiz_review(request, pk):
             .values_list("choice_id")
             .annotate(n=Count("id"))
         )
-        for q in quiz.questions.prefetch_related("choices"):
-            choices = list(q.choices.all())
+        # A student with their own set reviews that set, in the order they had it;
+        # everyone else (staff, visitors after the close) sees the whole quiz.
+        own = attempt is not None and attempt.has_own_questions
+        for q in attempt.questions() if own else quiz.questions.prefetch_related("choices"):
+            choices = attempt.choices_of(q) if own else list(q.choices.all())
             total = sum(counts.get(c.id, 0) for c in choices)
             rows = [
                 {
@@ -755,7 +1197,7 @@ def _standings(request, workshop):
             "rows": rows,
             "quizzes": quizzes,
             "other_workshops": [w for w in active if workshop is None or w.pk != workshop.pk],
-            "multiple_workshops": len(active) > 1,
+            "multiple_workshops": _home_is_hub(active),
         },
     )
 

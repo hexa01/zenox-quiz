@@ -11,8 +11,8 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .management.commands.seed_demo import LOGIN_EMAIL, LOGIN_PASSWORD, demo_users
-from .models import Answer, Attempt, Choice, Question, Quiz, Workshop
+from ..management.commands.seed_demo import LOGIN_EMAIL, LOGIN_PASSWORD, demo_users
+from ..models import Answer, Attempt, Choice, Question, Quiz, Workshop
 
 User = get_user_model()
 

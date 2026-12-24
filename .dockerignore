@@ -11,6 +11,7 @@
 .admin_password
 db.sqlite3*
 staticfiles
+media
 backups
 *.sql
 *.sql.gz

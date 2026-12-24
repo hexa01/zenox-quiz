@@ -69,13 +69,17 @@
         <section class="bg-white border border-base-200 rounded-default shadow-xs dark:bg-base-900 dark:border-base-800">
             <div class="border-b border-base-200 flex flex-col gap-2 px-4 py-3 dark:border-base-800 lg:flex-row lg:items-center">
                 <div class="grow min-w-0">
-                    <h2 class="font-semibold text-[15px] text-font-important-light dark:text-font-important-dark">{{ workshop.name }}</h2>
-                    <p class="text-subtle">Starts {{ workshop.starts_on|date:"D j M Y" }} · {{ workshop.quiz_rows|length }} quiz{{ workshop.quiz_rows|length|pluralize:"zes" }}</p>
+                    <h2 class="flex flex-wrap font-semibold gap-2 items-center text-[15px] text-font-important-light dark:text-font-important-dark">{{ workshop.name }}
+                        {% if workshop.is_event %}{% include "unfold/helpers/label.html" with type="info" text="Event" %}{% else %}{% include "unfold/helpers/label.html" with text="Workshop" %}{% endif %}
+                        {% if workshop.is_featured %}{% include "unfold/helpers/label.html" with type="success" text="Featured" %}{% endif %}
+                        {% if workshop.activities_need_checkin %}{% include "unfold/helpers/label.html" with type="warning" text="Check-in required" %}{% endif %}</h2>
+                    <p class="text-subtle">{% if workshop.is_event %}{{ workshop.date_label }}{% if workshop.venue %} · {{ workshop.venue }}{% endif %}{% else %}Starts {{ workshop.starts_on|date:"D j M Y" }}{% endif %} · {{ workshop.quiz_rows|length }} quiz{{ workshop.quiz_rows|length|pluralize:"zes" }}{% if workshop.checkin_on %} · <a href="{% url 'admin:quiz_attendance_changelist' %}?workshop__id__exact={{ workshop.pk }}" class="font-medium text-primary-600 underline dark:text-primary-500">{{ workshop.n_checked_in }} checked in today</a>{% endif %}</p>
                 </div>
                 <div class="flex flex-wrap gap-2">
+                    {% if workshop.checkin_on %}{% url "admin:quiz_workshop_checkin_qr_detail" workshop.pk as qr_url %}{% component "unfold/components/button.html" with href=qr_url variant="default" size="sm" icon="qr_code_2" %}Check-in QR{% endcomponent %}{% endif %}
                     {% component "unfold/components/button.html" with href=standings_url variant="default" size="sm" icon="leaderboard" extra_attrs='target="_blank"' %}Standings{% endcomponent %}
                     {% component "unfold/components/button.html" with href=csv_url variant="default" size="sm" icon="download" %}Results (CSV){% endcomponent %}
-                    {% component "unfold/components/button.html" with href=workshop_url variant="default" size="sm" icon="edit" %}Edit workshop{% endcomponent %}
+                    {% component "unfold/components/button.html" with href=workshop_url variant="default" size="sm" icon="edit" %}{% if workshop.is_event %}Edit event{% else %}Edit workshop{% endif %}{% endcomponent %}
                 </div>
             </div>
             {% if workshop.quiz_rows %}
@@ -168,16 +172,16 @@
         </section>
     {% empty %}
         <section class="bg-white border border-base-200 flex flex-col gap-3 items-start p-6 rounded-default dark:bg-base-900 dark:border-base-800">
-            <h2 class="font-semibold text-[15px] text-font-important-light dark:text-font-important-dark">No active workshop</h2>
-            <p>Students see nothing until a workshop is active. Create one, or make a hidden one active.</p>
+            <h2 class="font-semibold text-[15px] text-font-important-light dark:text-font-important-dark">No active workshop or event</h2>
+            <p>Students see nothing until a workshop or an event is active. Create one, or make a hidden one active.</p>
             {% url "admin:quiz_workshop_add" as add_url %}
             {% component "unfold/components/button.html" with href=add_url icon="add" %}Create a workshop{% endcomponent %}
         </section>
     {% endfor %}
 
     <p class="text-subtle">
-        {% if today.hidden %}{{ today.hidden }} hidden workshop{{ today.hidden|pluralize }} {{ today.hidden|pluralize:"is,are" }} not shown here. {% endif %}
-        <a href="{% url 'admin:quiz_workshop_changelist' %}" class="font-medium text-primary-600 underline dark:text-primary-500">All workshops</a> ·
+        {% if today.hidden %}{{ today.hidden }} hidden workshop{{ today.hidden|pluralize }} or event{{ today.hidden|pluralize }} {{ today.hidden|pluralize:"is,are" }} not shown here. {% endif %}
+        <a href="{% url 'admin:quiz_workshop_changelist' %}" class="font-medium text-primary-600 underline dark:text-primary-500">All workshops and events</a> ·
         <a href="{% url 'admin:quiz_workshop_add' %}" class="font-medium text-primary-600 underline dark:text-primary-500">New workshop</a>
     </p>
 

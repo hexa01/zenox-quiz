@@ -25,7 +25,11 @@ COPY . .
 # The key below is a throwaway used only for this build step.
 RUN DJANGO_SECRET_KEY=build-time-only python manage.py collectstatic --noinput \
     && chmod +x docker/entrypoint.sh \
-    && useradd --system --create-home --uid 10001 app
+    && useradd --system --create-home --uid 10001 app \
+    && mkdir -p /app/media \
+    && chown app /app/media
+# /app/media holds pictures uploaded in the admin. It is created and handed to
+# the app user here so that the "media" volume mounted on it starts out writable.
 USER app
 
 EXPOSE 8000

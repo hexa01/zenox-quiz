@@ -1,54 +1,65 @@
 {% extends "quiz/base.html" %}
-{% block title %}Workshops{% endblock %}
+{% block title %}{% if events %}Events and workshops{% else %}Workshops{% endif %}{% endblock %}
 {% block content %}
 <div class="stack-lg">
   <section class="hero">
-    <h1>Zenox Academy quizzes</h1>
-    <p class="lede">{% if entry_quizzes and not live_quizzes %}Entry is open for a quiz. Enter below before it closes, or pick your workshop for its schedule and leaderboard.{% elif live_quizzes %}{% if live_quizzes|length > 1 %}{{ live_quizzes|length }} quizzes are open right now. Find yours below, or pick{% else %}A quiz is open right now. Start it below, or pick{% endif %} your workshop for its schedule and leaderboard.{% else %}Pick your workshop to see its quizzes, answers and leaderboard.{% endif %}</p>
+    <h1>{% if events %}Events and workshops{% else %}Zenox Academy quizzes{% endif %}</h1>
+    <p class="lede">{% if entry_quizzes and not live_quizzes %}Entry is open for a quiz. Enter below before it closes, or pick your {% if events %}event or {% endif %}workshop for its schedule and leaderboard.{% elif live_quizzes %}{% if live_quizzes|length > 1 %}{{ live_quizzes|length }} quizzes are open right now. Find yours below, or pick{% else %}A quiz is open right now. Start it below, or pick{% endif %} your {% if events %}event or {% endif %}workshop for its schedule and leaderboard.{% else %}Pick your {% if events %}event or {% endif %}workshop to see its quizzes, answers and leaderboard.{% endif %}</p>
   </section>
 
   {% if live_quizzes or entry_quizzes %}
     <div class="feature-list">
     {% for item in live_quizzes %}
-      {% include "quiz/_feature.html" with quiz=item.quiz attempt=item.attempt entry_state=item.entry_state show_workshop=True board_url="" %}
+      {% include "quiz/_feature.html" with quiz=item.quiz attempt=item.attempt entry_state=item.entry_state locked=item.locked show_workshop=True board_url="" %}
     {% endfor %}
     {% for item in entry_quizzes %}
-      {% include "quiz/_feature.html" with quiz=item.quiz attempt=None entry_state=item.entry_state show_workshop=True board_url="" %}
+      {% include "quiz/_feature.html" with quiz=item.quiz attempt=None entry_state=item.entry_state locked=item.locked show_workshop=True board_url="" %}
     {% endfor %}
     </div>
   {% endif %}
 
+  {# The programme picked in the admin: a quiet card, so the navy quiz panel above stays the one loud thing. #}
+  {% if featured_programme %}{% with w=featured_programme.workshop next=featured_programme.next_quiz status=featured_programme.status %}
+  <section class="featured-programme{% if w.cover %} has-cover{% endif %}" aria-labelledby="featured-programme-title">
+    {% if w.cover %}<img class="featured-cover" src="{{ w.cover.url }}" alt="" width="640" height="360" decoding="async">{% endif %}
+    <div class="featured-body">
+      <div class="row">
+        <span class="day-label">{% if w.is_event %}Featured event{% else %}Featured workshop{% endif %}</span>
+        {% if status == 'live' %}<span class="chip live">Live now</span>
+        {% elif status == 'entry' %}<span class="chip entry">Entry open</span>
+        {% elif w.is_event and w.phase == 'today' %}<span class="chip upcoming">Today</span>
+        {% elif w.is_event and w.phase == 'finished' or status == 'finished' %}<span class="chip closed">Finished</span>
+        {% elif w.is_event or status == 'upcoming' %}<span class="chip upcoming">Upcoming</span>{% endif %}
+      </div>
+      <h2 id="featured-programme-title">{{ w.name }}</h2>
+      <p class="muted">{{ w.date_label }}{% if w.is_event and w.venue %}, {{ w.venue }}{% endif %}</p>
+      {% if next %}<p class="featured-next">{% include "quiz/_next_line.html" %}</p>{% endif %}
+      <div class="actions row"><a class="btn {% if live_quizzes or entry_quizzes %}btn-ghost{% else %}btn-primary{% endif %} btn-lg" href="{{ w.get_absolute_url }}">{% if w.is_event %}See the event{% else %}See the workshop{% endif %}<span class="sr-only">, {{ w.name }}</span></a></div>
+    </div>
+  </section>
+  {% endwith %}{% endif %}
+
+  {# The featured event is already shown above, so the cards are the other events. #}
+  {% if events|length > 1 or events and not featured_programme.workshop.is_event %}
+  <section class="stack" aria-labelledby="events-title">
+    <div class="section-head">
+      <h2 id="events-title">{% if featured_programme.workshop.is_event %}More events{% else %}Events{% endif %}</h2>
+      <a class="accent inline-link" href="{% url 'events' %}">All events</a>
+    </div>
+    {% include "quiz/_event_cards.html" with skip=featured_programme.workshop %}
+  </section>
+  {% endif %}
+
+  {% if workshops or not events %}
   <section class="stack" aria-labelledby="workshops-title">
     <h2 id="workshops-title">Workshops</h2>
     {% if workshops %}
-    <ul class="ws-rows">
-      {% for item in workshops %}{% with w=item.workshop next=item.next_quiz %}{% if w.slug %}
-      <li class="ws-row">
-        <div class="ws-main">
-          <div class="head">
-            <h3><a href="{% url 'workshop_detail' w.slug %}">{{ w.name }}</a></h3>
-            {% if item.status == 'live' %}<span class="chip live">Live now</span>
-            {% elif item.status == 'entry' %}<span class="chip entry">Entry open</span>
-            {% elif item.status == 'upcoming' %}<span class="chip upcoming">Upcoming</span>
-            {% elif item.status == 'finished' %}<span class="chip closed">Finished</span>
-            {% else %}<span class="chip">No quizzes yet</span>{% endif %}
-          </div>
-          <p class="ws-next">
-            {% if item.status == 'live' and next %}Day {{ next.day }} quiz, {{ next.title }}, closes in <b class="num" data-countdown="{{ next.closes_ms }}" data-on-zero="reload"></b>
-            {% elif item.status == 'entry' and next %}Day {{ next.day }} quiz, {{ next.title }}, entry closes in <b class="num" data-countdown="{{ next.entry_closes_ms }}" data-on-zero="reload"></b>
-            {% elif item.status == 'upcoming' and next %}Next: day {{ next.day }}, {{ next.title }}, opens {{ next.opens_at|date:"D j M \a\t g:i A" }}
-            {% elif item.status == 'finished' %}{{ item.n_quizzes }} quiz{{ item.n_quizzes|pluralize:"zes" }}, all closed. Final standings and answers are open.
-            {% else %}{% if w.starts_on %}Starts {{ w.starts_on|date:"j M Y" }}. {% endif %}Quizzes appear here when they are published.{% endif %}
-          </p>
-        </div>
-        {% include "quiz/icons/chevron.html" %}
-      </li>
-      {% endif %}{% endwith %}{% endfor %}
-    </ul>
+      {% include "quiz/_workshop_rows.html" %}
     {% else %}
       <p class="empty"><span>No workshops are open yet. Check back when your session starts.</span></p>
     {% endif %}
   </section>
+  {% endif %}
 
   {% if not user.is_authenticated %}
   <p class="muted">New here? <a class="accent inline-link" href="{% url 'signup' %}">Create your account</a> before the first quiz opens, so you can start on time.</p>

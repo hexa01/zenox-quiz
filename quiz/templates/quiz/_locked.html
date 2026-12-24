@@ -1,0 +1,6 @@
+{% comment %}
+One line in place of a Start or Enter button when the programme needs a check-in
+first (the server refuses the POST anyway). Needs: quiz. Optional: checkin (the
+page's check-in state; the hub has none), where ("above" or "below": which way
+the check-in block is from here).
+{% endcomment %}{% with w=workshop|default:quiz.workshop %}<p class="locked">{% include "quiz/icons/lock.html" %}<span>{% if checkin.state == 'ready' %}<a class="inline-link" href="#checkin-title">Check in {{ where|default:"above" }}</a> to play.{% elif checkin.state == 'login' and w.checkin_needs_code %}Log in to finish checking in, then you can play.{% elif checkin.state == 'login' %}Log in and check in to play.{% elif checkin.state == 'not_today' and checkin.opens_on %}Check-in opens on {{ checkin.opens_on|date:"D j M" }}.{% elif checkin.state == 'not_today' %}Check-in is not open today.{% elif not checkin and w.checkin_mode == 'open' %}Check in on the event page to play.{% else %}Check in at the Zenox stall to play.{% endif %}</span></p>{% endwith %}

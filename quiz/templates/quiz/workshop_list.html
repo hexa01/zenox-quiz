@@ -1,0 +1,16 @@
+{% extends "quiz/base.html" %}
+{% block title %}Workshops{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <section class="hero">
+    <h1>Workshops</h1>
+    <p class="lede">Pick your workshop to see its quizzes, answers and leaderboard.</p>
+  </section>
+
+  {% if workshops %}
+    {% include "quiz/_workshop_rows.html" %}
+  {% else %}
+    <p class="empty"><span>No workshops are open yet. Check back when your session starts, or <a class="accent inline-link" href="{% url 'events' %}">see the events</a>.</span></p>
+  {% endif %}
+</div>
+{% endblock %}

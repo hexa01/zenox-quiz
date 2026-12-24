@@ -1,0 +1,16 @@
+{% extends "quiz/base.html" %}
+{% block title %}Events{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <section class="hero">
+    <h1>Events</h1>
+    <p class="lede">Events Zenox Academy runs or takes part in. Open one to see its partners, quizzes and leaderboard.</p>
+  </section>
+
+  {% if events %}
+    {% include "quiz/_event_cards.html" with hl="h2" %}
+  {% else %}
+    <p class="empty"><span>No events are listed yet. <a class="accent inline-link" href="{% url 'workshops' %}">See the workshops</a> in the meantime.</span></p>
+  {% endif %}
+</div>
+{% endblock %}

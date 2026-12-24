@@ -9,6 +9,7 @@
   <form method="post" class="stack" novalidate>
     {% csrf_token %}
     <input type="hidden" name="next" value="{{ next }}">
+    <input type="hidden" name="from" value="{{ source }}">
     {% for e in form.non_field_errors %}<p class="notice error" role="alert">{{ e }}</p>{% endfor %}
     {% include "registration/_fields.html" %}
     <button class="btn btn-primary btn-lg btn-block" type="submit" data-busy-label="Signing up…">Sign up</button>

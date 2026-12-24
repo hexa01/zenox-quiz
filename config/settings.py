@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "quiz",
+    "agent_content",  # API for the organiser's assistant, at /api/agent/
 ]
 
 MIDDLEWARE = [
@@ -162,6 +163,19 @@ LEADERBOARD_CACHE_SECONDS = _env_int("LEADERBOARD_CACHE_SECONDS", 2)
 if "test" in sys.argv[1:2]:
     LEADERBOARD_CACHE_SECONDS = 0  # tests assert on leaderboards right after writing rows
 
+# Check-in with a changing QR code: how long one code is shown, in seconds. A code
+# is accepted during its own window and the one after it (60 to 120 s by default).
+CHECKIN_ROTATE_SECONDS = max(10, _env_int("CHECKIN_ROTATE_SECONDS", 60))
+
+# Agent API (django-agent-content, /api/agent/): lets an organiser's assistant set
+# up programmes and quizzes with an API key. What it may touch is listed in
+# quiz/agent_resources.py. Without a key (made with `manage.py agent_key`) every
+# request is refused. Keys travel in a header, so HTTPS is required when DEBUG is
+# off; AGENT_API_ALLOW_HTTP=1 lifts that for a laptop reached as http://localhost.
+AGENT_CONTENT_ADMIN_BASE = "unfold.admin.ModelAdmin"
+AGENT_CONTENT_MAX_UPLOAD = 2_000_000
+AGENT_CONTENT_REQUIRE_HTTPS = False if os.environ.get("AGENT_API_ALLOW_HTTP", "0") == "1" else None
+
 # Workshop accounts: keep signup friction low.
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -193,6 +207,12 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+# Pictures uploaded in the admin (event covers, partner logos). Served by the
+# app itself at /media/ (config/urls.py). In Docker this folder is the "media"
+# volume, so uploads survive a rebuild; back it up along with the database.
+MEDIA_URL = "/media/"
+MEDIA_ROOT = os.environ.get("DJANGO_MEDIA_ROOT") or BASE_DIR / "media"
+
 # The Docker image sets DJANGO_STATIC_MANIFEST=1 and runs collectstatic, so
 # whitenoise serves compressed, cache-busted files. Left off for runserver/tests.
 if os.environ.get("DJANGO_STATIC_MANIFEST", "0") == "1":

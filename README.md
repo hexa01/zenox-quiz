@@ -50,6 +50,47 @@ Entry time and quiz time are separate settings. A quiz with "Entry opens at" lef
 
 **The real GenAI workshop:** `docker compose exec web python manage.py seed_final --only` sets up its three days (8 PM by default, or `--start 19:00`; entry opens at the session start for 30 minutes, or `--entry-minutes 20`; the quiz opens in the last six minutes of the hour) and hides every other workshop from students. Nothing is deleted; switch a hidden workshop back on with "Active" in the admin. It refuses to run again once students have results.
 
+**The AWS Student Community Day event:** `docker compose exec web python manage.py seed_event_aws` creates the event page and its two partners and features it on the home page. It has no quizzes: add them in the admin. Running it again changes nothing. `seed_final --only` hides other workshops but leaves events alone.
+
+### Attendance and check-in
+
+Every event and workshop keeps an attendance list: one row per student per day. A student is on it when they check in, when they enter or start one of its quizzes, or when you add them by hand. Staff accounts are never counted.
+
+For a stall at an event:
+
+1. **Set the mode.** Open the event in the admin and choose "Check-in" under "Check-in and attendance":
+   - **Off**: no check-in. Taking part in a quiz still counts.
+   - **Open**: any logged-in student can press "Check in" on the event page, from anywhere. Nothing to scan.
+   - **Printed QR code**: students scan a code you print. The link in it can be forwarded, so use it when that does not matter much.
+   - **Changing QR code on a screen**: students scan a code on a device at the stall. It changes every minute, so a photo or a forwarded link stops working.
+2. **Get the code.** Press **Check-in QR** on the event (also on "Today"). For a printed code, press **Print** and put the page up at the stall. For a changing code, leave that page open on a phone, tablet or laptop at the stall, logged in and awake; **Full screen** hides the rest. It shows how many have checked in today, and "Reconnecting" if it loses the network.
+3. **Students scan it** with their phone camera. A logged-in student is checked in straight away. Anyone else is asked to log in or sign up and is checked in when they finish (within 15 minutes of the scan). There is no button to press.
+4. **See who attended:** **Attendance** in the sidebar, filtered by event, day or how they were recorded. Tick rows and choose "Download attendance (CSV)", or use **More → Download attendance (CSV)** on the event for all of it. To add a student who was there but could not scan, use "Add" on the Attendance list.
+
+Check-in only works on the days of the event (first day to last day) and while it is active. An event of several days needs a scan each day. If a printed code has been passed around, **More → New check-in code** replaces it; print it again, because the old posters stop working. "Duplicate" gives the copy its own code.
+
+**Activities need check-in.** Tick this under "Check-in and attendance" (it needs a check-in mode other than Off) when students should come to the stall before they play. Everyone can still open the event page and see its activities, prizes and leaderboards, but a student can only enter or start a quiz after checking in that day; until then they are told "Check in at the Zenox stall to play." One check-in unlocks every activity of that day, and an event of several days needs one each day. A quiz a student has already started can always be finished, also after midnight or if you switch the setting on halfway. With the setting on, taking a quiz no longer puts a student on the attendance list by itself: the check-in does. Staff accounts are never locked. The quiz page ("Ready for class?") and "Open now" show how many have checked in today, and warn you when nobody could check in (check-in is off, or today is not one of the event's days), because then nobody could start. "Today" marks such events with "Check-in required". To let in a student who cannot scan, add them on the Attendance list.
+
+### A quiz that runs all day (a stall)
+
+In class everyone takes the quiz at the same moment, so they all get the same questions. At a stall students play one after another, so set the quiz up differently. Open the quiz in the admin:
+
+- **Open for:** the whole day, for example 420 minutes. This is how long the quiz can be started.
+- **Time limit per student:** short, for example 3 minutes for 10 questions. Each student's clock starts when they press Start and runs on the server. They get one attempt.
+- **Questions each student gets** (a section of its own):
+  - **Shuffle questions and choices:** each student gets their own order.
+  - **Questions per student:** a number, for example 10. Add more questions than that, for example 30, and each student gets a random 10.
+
+A student's questions are fixed when they press Start: a refresh or coming back shows the same ones. Their score is out of their own questions, and after the quiz closes they review their own questions. The leaderboard is unchanged: score, then time.
+
+Three things to keep it fair:
+
+- **Give every question the same points.** With a pool, students get different questions; the pre-flight check warns when the points differ.
+- **Choose the settings before the first student starts.** A student who has started keeps what they had, so changing the number mid-day puts students with different totals on one leaderboard.
+- **Do not always write the correct choice first.** Shuffling changes the order on screen, but a curious student can still work out the order the choices were written in.
+
+Leave both settings as they are and the quiz behaves as before.
+
 **Demo data:** `docker compose exec web python manage.py seed_demo` adds five demo workshops with students and results so you can look around. `seed_demo --clear` removes them again. Demo students cannot log in; add `--with-login` on a private test copy to get a demo student you can log in as. Clear them before a real session.
 
 ### The `.env` file
@@ -64,9 +105,12 @@ Compose refuses to start with a clear message if one is missing.
 | `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_PASSWORD` | Optional. Fill in to have the admin login created on first start instead of running `createsuperuser` |
 | `HOST_PORT` | Port students connect to (default `8000`) |
 | `HOST_BIND` | `0.0.0.0` = open to everyone (default); `127.0.0.1` = only this machine, when nginx is in front |
+| `DJANGO_MEDIA_ROOT` | Optional. Folder for pictures uploaded in the admin (event covers, partner logos). Not needed with Docker, which keeps them in the `media` volume |
 | `SEED_WORKSHOP` | `1` = set up the GenAI workshop and its quizzes on the first start |
 | `SEED_START` | Session start time each day, Nepal time (empty = `20:00`) |
 | `SEED_DEMO` | `1` = also load the demo workshops, hidden from students |
+| `CHECKIN_ROTATE_SECONDS` | Check-in with a changing QR code: seconds one code stays on the screen (default `60`, at least `10`). A scanned code keeps working for one more window |
+| `AGENT_API_ALLOW_HTTP` | `1` = the agent API (`/api/agent/`) also answers over plain `http://`. Only for a laptop reached as `http://localhost`; keep `0` (default) on a server. See "Manage the site with Claude" in section 2 |
 
 The other settings are explained inside `.env.example`.
 
@@ -83,6 +127,9 @@ password it was created with. (To really change it, see "Reset" below.)
 What you do there:
 
 - **Workshops**: one per course run. Each has its own quizzes and standings. "Duplicate workshop" copies quizzes and questions for the next batch.
+- **Events**: the same thing with Kind set to "Event". An event has its own page under `/events/` with a cover picture, venue, link to the official site, partners and an "About our partnership" text, then its quizzes and leaderboard. Fill these in under "Event details" on the event's page.
+- **Partners**: organisations with a logo, website and short description. Create them here, then attach them to an event on the event's page with a role (Organiser, Sponsor...). Pictures are PNG, JPG or WebP, at most 2 MB.
+- **Featured on the home page**: tick it on a workshop or event (or use **More → Feature on home page**) to show it in the panel at the top of the home page. Only one is featured at a time.
 - **Quizzes**: title, day, when it opens, how long it stays open, time limit per student. Tick a quiz and choose the action **Publish and open now** to start it immediately. "Bulk import questions" on a quiz lets you paste questions in.
 - **Attempts**: delete a student's attempt to let them retake. Quiz action "Delete all attempts" resets a quiz.
 - **Users**: students. Reset a forgotten password or delete an account here.
@@ -94,6 +141,74 @@ docker compose exec web python manage.py changepassword admin
 ```
 
 Editing `DJANGO_SUPERUSER_PASSWORD` in `.env` later does not change an existing account.
+
+### Manage the site with Claude (agent API)
+
+The site has a small API at `/api/agent/` that lets an assistant such as Claude Code set up events, workshops, partners, quizzes and questions for you. It works with an API key instead of the admin password, and it can do less than the admin can.
+
+**1. Make a key.** On the machine that runs the site:
+
+```bash
+docker compose exec web python manage.py agent_key --label "Claude Code, laptop"
+```
+
+The key (it starts with `ac_`) is printed once, so copy it then. Add `--days 30` for a key that stops working after 30 days. The key acts as the staff account `agent-bot`, which has no password, so nobody can log in as it and it never shows up among students.
+
+**2. Connect Claude Code.** On your own computer, in the project folder ([uv](https://docs.astral.sh/uv/) must be installed):
+
+```bash
+claude mcp add agent-content \
+  -e AGENT_CONTENT_URL=https://quiz.example.com/api/agent/ \
+  -e AGENT_CONTENT_KEY=ac_your_key \
+  -- uvx agent-content-mcp
+```
+
+Use your site's address and your key. Then start Claude Code there; `claude mcp list` shows whether it connected. The key is kept in your Claude Code configuration, not in this repository. Don't paste it into `.env` or any file here.
+
+On the server the API only answers over HTTPS, so `DJANGO_TRUST_PROXY=1` must be set when nginx or a tunnel is in front (see section 3). Without it every request is refused with "HTTPS is required".
+
+**On a laptop without HTTPS:** set `AGENT_API_ALLOW_HTTP=1` in `.env`, run `docker compose up -d`, and use `http://localhost:8000/api/agent/` as the address. Claude's side only accepts plain `http://` for `localhost`. Leave the setting at `0` on a server.
+
+**What Claude can do:**
+
+- **Programmes** (workshops and events): list, read, create and edit them, upload a cover picture, show or hide them, feature one on the home page or take it off, and set the check-in mode and "Activities need check-in".
+- **Partners:** list, read, create and edit them, upload a logo, and put a partner on a programme with a role and an order.
+- **Quizzes:** list, read, create and edit them (title, day, opening time, time limit, entry window), publish or unpublish them.
+- **Questions:** add a question with its choices to a quiz, list and read them, fix the wording, and replace the choices.
+- **Read results:** how many students signed up, checked in today, started and submitted, and a quiz's top ten.
+
+**What it cannot do:**
+
+- **Delete anything.** The API has no delete. Deleting a quiz, an attempt or a partner link stays in the admin.
+- **Make something public by accident.** A new programme is hidden and a new quiz is a draft until Claude calls "show" or "publish", which are separate steps. Publishing is refused while a question is missing choices or a correct answer.
+- **See students.** No accounts, emails or passwords. Results carry display names only, as on the public leaderboard.
+- **See check-in codes.** The check-in secret and the codes made from it are not in the API. The QR pages stay in the admin.
+- **Change what scores were counted from.** Once a student has started a quiz, questions cannot be added, and its choices, the points of its questions and the programme it belongs to cannot be changed through the API; it cannot be unpublished either. Use the admin for a correction. Wording and times can still be edited, as in the admin.
+- **Rename a visible programme's address.** The slug and kind of a programme are fixed while it is shown to students, because the slug is in shared links and the printed check-in code.
+
+Claude can read the answer key, as you can in the admin. That is what lets it write and check questions.
+
+Every change is recorded in the admin history under `agent-bot`, so you can see what was done. Requests are limited to 120 a minute per key. Pictures follow the same rule as in the admin: PNG, JPG or WebP, at most 2 MB.
+
+**Ask before public steps (optional).** Claude Code can ask you each time before it runs a given tool. List the tools under `permissions.ask` in the project's `.claude/settings.json`:
+
+```json
+{ "permissions": { "ask": [
+  "mcp__agent-content__publish_quiz",
+  "mcp__agent-content__show_programme",
+  "mcp__agent-content__feature_programme"
+] } }
+```
+
+**Revoke a key.** Keys are stored hashed, so a lost key cannot be read back; make a new one and revoke the old one.
+
+```bash
+docker compose exec web python manage.py agent_key --list
+docker compose exec web python manage.py agent_key --revoke ac_Ab12cd    # the first characters of the key
+docker compose exec web python manage.py agent_key --revoke all
+```
+
+Keys can also be seen (label, last used, expiry) and revoked in the admin under **Assistant keys** in the sidebar. A revoked key stops working at once.
 
 ---
 
@@ -177,6 +292,21 @@ docker compose up -d
 ```
 
 Take a backup after each day's quiz.
+
+The database backup does not include uploaded pictures (event covers and partner
+logos). Those are files in the `media` volume, so back that up as well whenever
+pictures have been added or changed:
+
+```bash
+# backup the uploaded pictures
+docker compose exec -T web tar -czf - -C /app media > backups/media-$(date +%F-%H%M).tar.gz
+
+# restore them (after the stack is up)
+docker compose exec -T web tar -xzf - -C /app < backups/media-2026-12-26-1500.tar.gz
+```
+
+Without them the site still works; events and partners just show a placeholder
+until the pictures are uploaded again in the admin.
 
 ### Reset for a new workshop
 

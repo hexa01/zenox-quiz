@@ -3,3 +3,5 @@ whitenoise>=6.7
 gunicorn>=23
 psycopg[binary,pool]>=3.2
 django-unfold>=0.110,<0.111
+segno>=1.6,<2
+django-agent-content==0.2.0

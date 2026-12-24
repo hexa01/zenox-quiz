@@ -1,140 +1,21 @@
-"""Tests for the workshop quiz site.
-
-Time is controlled without sleeping: quizzes and attempts are created with
-`opens_at` / `started_at` relative to the real clock, and `at(...)` patches
-`django.utils.timezone.now` when a test needs an exact instant.
-"""
+"""The core rules: status, signup, start, autosave, submit, ranking, answer key, entry."""
 import json
-from contextlib import contextmanager
 from datetime import timedelta
 from unittest import mock
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .admin import duplicate_workshop
-from .forms import parse_questions
-from .models import Answer, Attempt, Choice, Question, Quiz, QuizEntry, Workshop
-from .templatetags.quiz_extras import display_name, duration
+from ..admin import duplicate_workshop
+from ..forms import parse_questions
+from ..models import Answer, Attempt, Choice, Question, Quiz, QuizEntry, Workshop
+from ..templatetags.quiz_extras import display_name, duration
 
-User = get_user_model()
-GRACE = settings.SUBMIT_GRACE_SECONDS
-SECRET = "EXPLANATION-ONLY-AFTER-CLOSE"
-# Markup/wording the review template uses for the answer key; none of it may appear early.
-KEY_MARKS = ["key-choice", "✓ Correct", "is_correct", "data-correct", 'class="explain"']
-
-
-@contextmanager
-def at(moment):
-    """Freeze timezone.now() at `moment`."""
-    with mock.patch("django.utils.timezone.now", return_value=moment):
-        yield
-
-
-def minutes(n):
-    return timedelta(minutes=n)
-
-
-def seconds(n):
-    return timedelta(seconds=n)
-
-
-# Fast hashing: the production hasher costs ~0.5s per account by design.
-@override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
-class Base(TestCase):
-    def setUp(self):
-        cache.clear()
-        self.now = timezone.now()
-        # The data migration creates the default workshop.
-        self.workshop = Workshop.objects.get(slug="genai-workshop")
-
-    # ---- builders ----
-    def make_user(self, email="s@example.com", name="Student", password="secret123", **extra):
-        return User.objects.create_user(
-            username=email, email=email, password=password, first_name=name, **extra
-        )
-
-    def make_staff(self, email="staff@example.com", name="Teacher"):
-        return self.make_user(email, name, is_staff=True, is_superuser=True)
-
-    def login(self, user):
-        self.client.force_login(user)
-
-    def make_quiz(self, state="live", workshop=None, n_questions=2, **kw):
-        """state: draft | upcoming | live | closed."""
-        defaults = {"title": f"Quiz {state}", "day": 1, "open_minutes": 30, "time_limit_minutes": 10}
-        if state == "upcoming":
-            defaults["opens_at"] = self.now + minutes(60)
-        elif state == "closed":
-            defaults["opens_at"] = self.now - minutes(120)
-        else:
-            defaults["opens_at"] = self.now - minutes(5)
-        defaults["is_published"] = state != "draft"
-        defaults.update(kw)
-        quiz = Quiz.objects.create(workshop=workshop or self.workshop, **defaults)
-        for i in range(n_questions):
-            self.add_question(quiz, order=i + 1)
-        return quiz
-
-    def add_question(self, quiz, points=1, order=1, n_wrong=2, text=None):
-        q = Question.objects.create(
-            quiz=quiz, text=text or f"Question {order}?", points=points, order=order, explanation=SECRET
-        )
-        Choice.objects.create(question=q, text=f"right-{q.pk}", is_correct=True)
-        for i in range(n_wrong):
-            Choice.objects.create(question=q, text=f"wrong-{q.pk}-{i}", is_correct=False)
-        return q
-
-    def right(self, question):
-        return question.choices.get(is_correct=True)
-
-    def wrong(self, question):
-        return question.choices.filter(is_correct=False).first()
-
-    def attempt(self, user, quiz, started=None, answers=(), submit_at=None):
-        """Create an attempt directly; answers = iterable of choices; submit_at finalizes at that instant."""
-        a = Attempt.objects.create(user=user, quiz=quiz, started_at=started or self.now - minutes(1))
-        for choice in answers:
-            Answer.objects.create(attempt=a, question=choice.question, choice=choice)
-        if submit_at is not None:
-            with at(submit_at):
-                a.finalize()
-        return a
-
-    def scored(self, user, quiz, score, duration_ms, submitted_at=None):
-        return Attempt.objects.create(
-            user=user,
-            quiz=quiz,
-            started_at=self.now - minutes(3),
-            submitted_at=submitted_at or self.now - minutes(1),
-            score=score,
-            max_score=10,
-            duration_ms=duration_ms,
-        )
-
-    # ---- requests ----
-    def url(self, name, quiz):
-        return reverse(name, args=[quiz.pk])
-
-    def save(self, quiz, question_id, choice_id, client=None):
-        return (client or self.client).post(
-            self.url("quiz_save", quiz),
-            data=json.dumps({"question": question_id, "choice": choice_id}),
-            content_type="application/json",
-        )
-
-    def submit(self, quiz, answers=(), **raw):
-        data = {f"q_{c.question_id}": c.pk for c in answers}
-        data.update(raw)
-        return self.client.post(self.url("quiz_submit", quiz), data)
-
-
-# --------------------------------------------------------------------------- status
+from .base import GRACE, KEY_MARKS, SECRET, Base, User, at, minutes, seconds
 
 
 class StatusTests(Base):
@@ -1926,7 +1807,7 @@ class SharedRankTests(Base):
                          [("B", 1, True), ("A", 1, True), ("C", 3, False)])
 
     def test_same_displayed_tenth_shares_a_rank_even_if_ms_differ(self):
-        from .views import ranked_attempts
+        from ..views import ranked_attempts
 
         self.scored(self.u["a"], self.quiz, 5, 41_249)  # 41.2s
         self.scored(self.u["b"], self.quiz, 5, 41_150)  # 41.2s
@@ -2008,7 +1889,7 @@ class SharedRankTests(Base):
         self.assertEqual(ranks(standings()), ranks(standings()))
 
     def test_fresh_rows_skip_the_cache(self):
-        from .views import ranked_attempts
+        from ..views import ranked_attempts
 
         with override_settings(LEADERBOARD_CACHE_SECONDS=60):
             self.scored(self.u["a"], self.quiz, 5, 60_000)
@@ -2018,7 +1899,7 @@ class SharedRankTests(Base):
             self.assertEqual([a.rank for a in ranked_attempts(self.quiz, fresh=True)], [1, 1])
 
     def test_standings_ties(self):
-        from .views import workshop_standings
+        from ..views import workshop_standings
 
         second = self.make_quiz("closed", title="Second")
         # A and B: same total score, same total time shown (different split, different ms).
@@ -2036,7 +1917,7 @@ class SharedRankTests(Base):
         self.assertEqual(ranks(workshop_standings(self.workshop)), ranks(rows))
 
     def test_rounding_is_shared_by_the_filter_and_the_ranking(self):
-        from .models import display_tenths
+        from ..models import display_tenths
 
         for ms in list(range(0, 400)) + [59_949, 59_950, 59_960, 119_960, 1_234_567]:
             tenths = display_tenths(ms)
@@ -2797,7 +2678,7 @@ class PasswordHasherTests(TestCase):
     def test_hashes_queue_behind_the_per_process_limit(self):
         import threading
 
-        from . import hashers
+        from .. import hashers
 
         running, peak, lock = [0], [0], threading.Lock()
 
@@ -2923,7 +2804,7 @@ class EntryModelTests(EntryBase):
     def test_entries_are_unique_and_cascade(self):
         from django.db import IntegrityError, transaction
 
-        from .models import entry_counts
+        from ..models import entry_counts
 
         quiz, other = self.entry_quiz("open"), self.entry_quiz("open")
         QuizEntry.objects.create(user=self.student, quiz=quiz)
@@ -3348,7 +3229,7 @@ class LoadTestScriptTests(TestCase):
         return module
 
     def test_messages_match_the_site(self):
-        from . import views
+        from .. import views
 
         script = self.load()
         self.assertEqual(script.ENTRY_OVER, views.ENTRY_OVER)

@@ -1,11 +1,11 @@
-"""Regression tests from the student-flow bug hunt. Fixtures come from quiz.tests.Base."""
+"""Regression tests from the student-flow bug hunt. Fixtures come from quiz.tests.base.Base."""
 import json
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from .models import Attempt
-from .tests import Base, minutes
+from ..models import Attempt
+from .base import Base, minutes
 
 User = get_user_model()
 

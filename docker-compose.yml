@@ -36,6 +36,8 @@ services:
       DJANGO_DEBUG: "0"
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env (copy .env.example to .env first)}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-*}
+      CHECKIN_ROTATE_SECONDS: ${CHECKIN_ROTATE_SECONDS:-60}
+      AGENT_API_ALLOW_HTTP: ${AGENT_API_ALLOW_HTTP:-0}
       DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
       DJANGO_TRUST_PROXY: ${DJANGO_TRUST_PROXY:-0}
       DJANGO_HTTPS_ONLY: ${DJANGO_HTTPS_ONLY:-0}
@@ -55,6 +57,9 @@ services:
       GUNICORN_ACCESS_LOG: ${GUNICORN_ACCESS_LOG:-0}
       PASSWORD_HASH_CONCURRENCY: ${PASSWORD_HASH_CONCURRENCY:-2}
       LEADERBOARD_CACHE_SECONDS: ${LEADERBOARD_CACHE_SECONDS:-2}
+    volumes:
+      # Pictures uploaded in the admin (event covers, partner logos).
+      - media:/app/media
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/login/', timeout=4).status == 200 else 1)"]
       interval: 15s
@@ -64,3 +69,4 @@ services:
 
 volumes:
   pgdata:
+  media:

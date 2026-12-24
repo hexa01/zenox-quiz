@@ -7,11 +7,11 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 
-from .admin_site import today
-from .management.commands.seed_demo import LOGIN_EMAIL, LOGIN_PASSWORD
-from .models import Answer, Attempt, Choice, Quiz, QuizEntry, Workshop
-from .test_admin_ux import GOOD, StaffBase
-from .tests import Base, User, minutes
+from ..admin_site import today
+from ..management.commands.seed_demo import LOGIN_EMAIL, LOGIN_PASSWORD
+from ..models import Answer, Attempt, Choice, Quiz, QuizEntry, Workshop
+from .test_admin import GOOD, StaffBase
+from .base import Base, User, minutes
 
 
 class ViewOnlyStaffTests(Base):

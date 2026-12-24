@@ -5,7 +5,7 @@ from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import Attempt, Question, Quiz, Workshop, entry_counts
+from .models import Attempt, Question, Quiz, Workshop, checked_in_counts, entry_counts
 from .staff_views import question_problem
 
 
@@ -27,11 +27,35 @@ def live_badge(request):
     return f"{n} live" if n else None
 
 
+def _kind_is_open(kind):
+    """Sidebar highlight for "Events" / "Workshops": both link to the same list,
+    filtered by kind, so the theme cannot tell them apart from the address alone."""
+
+    def active(request):
+        match = request.resolver_match
+        if match is None or not (match.url_name or "").startswith("quiz_workshop_"):
+            return False
+        chosen = request.GET.get("kind__exact")
+        if chosen:
+            return chosen == kind
+        object_id = match.kwargs.get("object_id")
+        if object_id is None:
+            return kind == Workshop.WORKSHOP  # the unfiltered list, or "add"
+        try:
+            found = Workshop.objects.filter(pk=object_id).values_list("kind", flat=True).first()
+        except (ValueError, TypeError):
+            found = None
+        return (found or Workshop.WORKSHOP) == kind
+
+    return active
+
+
 def navigation(request):
     """Sidebar, in the order an organiser works."""
 
-    def item(title, icon, url_name, **extra):
-        return {"title": title, "icon": icon, "link": reverse(url_name), **extra}
+    def item(title, icon, url_name, query="", **extra):
+        link = reverse(url_name) + (f"?{query}" if query else "")
+        return {"title": title, "icon": icon, "link": link, **extra}
 
     return [
         {
@@ -43,7 +67,15 @@ def navigation(request):
             "title": "Set up",
             "separator": True,
             "items": [
-                item("Workshops", "school", "admin:quiz_workshop_changelist"),
+                item(
+                    "Events", "event", "admin:quiz_workshop_changelist",
+                    query="kind__exact=event", active=_kind_is_open(Workshop.EVENT),
+                ),
+                item(
+                    "Workshops", "school", "admin:quiz_workshop_changelist",
+                    query="kind__exact=workshop", active=_kind_is_open(Workshop.WORKSHOP),
+                ),
+                item("Partners", "handshake", "admin:quiz_partner_changelist"),
                 item(
                     "Quizzes",
                     "quiz",
@@ -58,6 +90,7 @@ def navigation(request):
             "title": "Results and people",
             "separator": True,
             "items": [
+                item("Attendance", "event_available", "admin:quiz_attendance_changelist"),
                 item("Quiz entries", "how_to_reg", "admin:quiz_quizentry_changelist"),
                 item("Results (attempts)", "leaderboard", "admin:quiz_attempt_changelist"),
                 item("Students", "group", "admin:auth_user_changelist"),
@@ -66,6 +99,7 @@ def navigation(request):
         {
             "separator": True,
             "items": [
+                item("Assistant keys", "key", "admin:agent_content_apikey_changelist"),
                 {
                     "title": "Student site",
                     "icon": "open_in_new",
@@ -83,7 +117,9 @@ STATUS_ORDER = {"live": 0, "upcoming": 1, "draft": 2, "closed": 3}
 def today(now=None):
     """Everything the landing page shows, in a fixed number of queries.
 
-    Active workshops with their quizzes; each quiz carries its status, question
+    Active workshops and events (each has .is_event, for its label, and with
+    check-in on, .checkin_on and .n_checked_in for today) with their
+    quizzes; each quiz carries its status, question
     count, problems that would stop it opening, and how many students have
     started and submitted (staff test runs are not counted).
     """
@@ -117,8 +153,14 @@ def today(now=None):
 
     entered = entry_counts(ids)
 
+    # "N checked in today", for the programmes that take check-ins: one query, or none.
+    checking = [w for w in workshops if w.checkin_mode != Workshop.CHECKIN_OFF]
+    checked_in = checked_in_counts(checking) if checking else {}
+
     for w in workshops:
         w.quiz_rows = []
+        w.checkin_on = w.pk in checked_in
+        w.n_checked_in = checked_in.get(w.pk, 0)
     live, entering = [], []
     for quiz in quizzes:
         quiz.workshop = by_id[quiz.workshop_id]

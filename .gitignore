@@ -3,6 +3,7 @@ __pycache__/
 db.sqlite3*
 .secret_key
 staticfiles/
+media/
 .admin_password
 .env
 backups/

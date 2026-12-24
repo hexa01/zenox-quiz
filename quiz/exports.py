@@ -8,7 +8,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.text import slugify
 
-from .models import Answer, Attempt, Quiz, QuizEntry, display_tenths
+from .models import Answer, Attempt, Attendance, Quiz, QuizEntry, display_tenths
 from .views import ranked_attempts, workshop_standings
 
 BOM = "﻿"  # makes Excel read the file as UTF-8, so Devanagari names survive
@@ -81,7 +81,11 @@ def quiz_results_rows(quiz):
         picked[attempt_id, question_id] = ("Correct: " if correct else "Wrong: ") + text
 
     def answers(attempt):
-        return [picked.get((attempt.pk, q.pk), "Not answered") for q in questions]
+        return [
+            picked.get((attempt.pk, q.pk), "Not answered")
+            if attempt.may_answer(q.pk) else "Not in their set"
+            for q in questions
+        ]
 
     rows = [header]
     for a in done:
@@ -179,3 +183,36 @@ def workshop_results_rows(workshop):
 
 def workshop_results_csv(workshop):
     return csv_response(_filename(workshop.name, "standings"), workshop_results_rows(workshop))
+
+
+def attendance_rows(attendance):
+    """One row per student per day for a queryset of Attendance, newest first.
+
+    Staff accounts are left out. The check-in secret and codes are never exported.
+    """
+    rows = [["Programme", "Day", "Name", "Email", "Recorded at (Nepal time)", "How"]]
+    for a in (
+        attendance.filter(user__is_staff=False)
+        .select_related("user", "workshop")
+        .order_by("-day", "workshop__name", "created_at", "id")
+    ):
+        rows.append(
+            [
+                _safe(a.workshop.name),
+                a.day.isoformat(),
+                _safe(_name(a.user.first_name, a.user.username)),
+                _safe(a.user.email or a.user.username),
+                _when(a.created_at),
+                a.get_source_display(),
+            ]
+        )
+    return rows
+
+
+def attendance_csv(attendance, workshop=None):
+    name = _filename(workshop.name if workshop else "", "attendance")
+    return csv_response(name, attendance_rows(attendance))
+
+
+def workshop_attendance_csv(workshop):
+    return attendance_csv(Attendance.objects.filter(workshop=workshop), workshop)
