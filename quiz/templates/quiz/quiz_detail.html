@@ -120,8 +120,8 @@
   <dl class="stats grid">
     <div class="stat"><dt class="k">Questions</dt><dd class="v{% if not n_questions %} tbd{% endif %}">{% if n_questions %}{{ n_questions }}{% else %}Not added yet{% endif %}</dd></div>
     <div class="stat"><dt class="k">Your timer</dt><dd class="v">{{ quiz.time_limit_minutes }} min</dd></div>
-    <div class="stat"><dt class="k">Open for</dt><dd class="v">{{ quiz.open_minutes }} min</dd></div>
     <div class="stat"><dt class="k">{% if quiz.requires_entry %}Quiz starts{% else %}Opens{% endif %}</dt><dd class="v">{{ quiz.opens_at|date:"g:i A" }}</dd></div>
+    <div class="stat"><dt class="k">Closes</dt><dd class="v">{{ quiz.closes_at|date:"g:i A" }}</dd></div>
     {% if quiz.requires_entry %}
     <div class="stat"><dt class="k">Entry</dt><dd class="v">{{ quiz.entry_opens_at|date:"g:i" }} to {{ quiz.entry_closes_at|date:"g:i A" }}</dd></div>
     {% if n_entered is not None %}<div class="stat"><dt class="k">Entered</dt><dd class="v">{{ n_entered }}</dd></div>{% endif %}
