@@ -152,7 +152,10 @@
     el.setAttribute("autocorrect", "off");
     el.setAttribute("spellcheck", "false");
   });
-  Array.prototype.forEach.call(document.querySelectorAll('.field input[type="password"]'), function (el) {
+  // Password fields get an eye button that shows or hides what was typed.
+  var EYE = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var EYE_OFF = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.5 6.6C3.6 8.5 2 12 2 12s3.6 7 10 7a9.8 9.8 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>';
+  function addEye(el, what) {
     var box = document.createElement("div");
     box.className = "pw";
     el.parentNode.insertBefore(box, el);
@@ -160,16 +163,70 @@
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "reveal";
-    btn.textContent = "Show";
-    btn.setAttribute("aria-label", "Show password");
-    btn.setAttribute("aria-pressed", "false");
+    btn.innerHTML = EYE;
+    btn.setAttribute("aria-label", "Show " + what);
     btn.addEventListener("click", function () {
       var show = el.type === "password";
       el.type = show ? "text" : "password";
-      btn.textContent = show ? "Hide" : "Show";
-      btn.setAttribute("aria-pressed", String(show));
+      btn.innerHTML = show ? EYE_OFF : EYE;
+      btn.setAttribute("aria-label", (show ? "Hide " : "Show ") + what);
     });
     box.appendChild(btn);
+  }
+  // A new password is typed twice, so a slip of the finger is caught before the
+  // account is made. The second field has no name: it is checked here and never sent.
+  function addConfirm(el) {
+    var first = el.closest(".field");
+    var form = el.form;
+    if (!first || !form || el.matches(":disabled")) return;
+    var field = document.createElement("div");
+    field.className = "field";
+    var label = document.createElement("label");
+    label.htmlFor = el.id + "_confirm";
+    label.textContent = "Confirm password";
+    var again = document.createElement("input");
+    again.type = "password";
+    again.id = el.id + "_confirm";
+    again.autocomplete = "new-password";
+    var err = document.createElement("span");
+    err.className = "err";
+    err.id = again.id + "_error";
+    err.setAttribute("role", "alert");
+    err.hidden = true;
+    err.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg><span>The two passwords are not the same.</span>';
+    field.appendChild(label);
+    field.appendChild(again);
+    field.appendChild(err);
+    first.parentNode.insertBefore(field, first.nextSibling);
+    addEye(again, "password again");
+    function mark(bad) {
+      err.hidden = !bad;
+      if (bad) {
+        again.setAttribute("aria-invalid", "true");
+        again.setAttribute("aria-describedby", err.id);
+      } else {
+        again.removeAttribute("aria-invalid");
+        again.removeAttribute("aria-describedby");
+      }
+    }
+    function clear() { if (!err.hidden && again.value === el.value) mark(false); }
+    again.addEventListener("input", clear);
+    el.addEventListener("input", clear);
+    // On the form itself, so it runs before the "working…" handler on the document.
+    form.addEventListener("submit", function (e) {
+      var by = e.submitter;
+      // "Send a new code" and "Change details" send no password.
+      if (by && by.name === "action" && by.value !== "verify") return;
+      if (again.value === el.value) return;
+      e.preventDefault();
+      mark(true);
+      again.focus();
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.field input[type="password"]'), function (el) {
+    var isNew = el.getAttribute("autocomplete") === "new-password";
+    addEye(el, "password");
+    if (isNew) addConfirm(el);
   });
   // After a failed submit, put the cursor in the first field that needs fixing.
   var firstBad = document.querySelector('.field [aria-invalid="true"]');

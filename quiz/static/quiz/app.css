@@ -434,10 +434,12 @@ a:hover > .chev { color: inherit; }
 .field .err, .errorlist { color: var(--bad); font-size: 0.875rem; font-weight: 500; list-style: none; margin: 0; padding: 0; display: flex; gap: 0.375rem; align-items: flex-start; }
 .field .err .icon { margin-top: 0.15em; }
 .pw { position: relative; }
-.pw input { padding-right: 4.5rem; min-height: 3rem; }
+.pw input { padding-right: 3.25rem; min-height: 3rem; }
 .auth p a { display: inline-block; padding: 0.75rem 0; margin: -0.75rem 0; text-underline-offset: 0.2em; }
-.pw .reveal { position: absolute; right: 0.25rem; top: 50%; transform: translateY(-50%); min-width: 3.5rem; min-height: 2.75rem; border: 0; border-radius: calc(var(--radius) - 0.125rem); background: transparent; color: var(--muted-fg); font: 600 0.8125rem var(--font-sans); cursor: pointer; touch-action: manipulation; }
+.pw .reveal { position: absolute; right: 0.25rem; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 2.75rem; min-height: 2.75rem; padding: 0; border: 0; border-radius: calc(var(--radius) - 0.125rem); background: transparent; color: var(--muted-fg); font: 600 0.8125rem var(--font-sans); cursor: pointer; touch-action: manipulation; }
 .pw .reveal:hover { color: var(--fg); background: var(--muted); }
+.pw .reveal .icon { width: 1.25rem; height: 1.25rem; }
+.field .err[hidden] { display: none; }
 .check { display: flex; align-items: flex-start; gap: 0.625rem; font-size: 0.875rem; min-height: 2.75rem; padding: 0.5rem 0; cursor: pointer; }
 .check input { width: 1.125rem; height: 1.125rem; margin: 0.125rem 0 0; accent-color: var(--orange-700); flex: none; }
 .notice { border-radius: var(--radius); padding: 0.75rem 1rem; font-size: 0.9375rem; background: var(--tint); border: 1px solid var(--orange-500); }

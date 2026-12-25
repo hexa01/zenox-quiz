@@ -66,6 +66,7 @@ A branded quiz site Zenox Academy can run at any workshop: students sign up, tak
 
 - Attendance and check-in (branch `events`, on trial, not deployed): attendance list with CSV export, four check-in modes, printable and changing QR pages in the admin, "N checked in today" on the dashboard
 
+- Password fields: an eye button shows or hides the password; a new password (signup, reset) is typed twice, checked in the browser only (`app.js`), the second field is never sent
 - One activity per student (branch `events`, on trial, not deployed): the setting on the programme form and in the agent API, the server gate, `played_other` in the page contexts, `quiz/tests/test_one_quiz.py`
 - Activities need check-in (branch `events`, on trial, not deployed): the setting on the programme form, the server gate on starting and entering, `locked` in the page contexts, pre-flight and "Open now" lines, "Check-in required" on the dashboard, `quiz/tests/test_activity_gate.py`
 
