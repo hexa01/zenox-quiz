@@ -725,21 +725,21 @@ class ExportTests(StaffBase):
         rows = parse_csv(resp)
         header, body = rows[0], rows[1:]
         self.assertEqual(
-            header[:9],
-            ["Rank", "Name", "Email", "Score", "Out of", "Time taken (seconds)",
+            header[:10],
+            ["Rank", "Name", "Email", "Phone", "Score", "Out of", "Time taken (seconds)",
              "Entered (Nepal time)", "Started (Nepal time)", "Submitted (Nepal time)"],
         )
-        self.assertEqual(header[9:], [f"Q1: {self.q1.text}", f"Q2: {self.q2.text}"])
+        self.assertEqual(header[10:], [f"Q1: {self.q1.text}", f"Q2: {self.q2.text}"])
         # score, then time; equal score and shown time share a rank and the next one skips
         self.assertEqual([r[0] for r in body], ["1", "1", "3", "4", ""])
         self.assertEqual({body[0][1], body[1][1]}, {"सीता गुरुङ", "Ram"})
-        self.assertEqual(body[2][1:6], ["Slow", "slow@example.com", "2", "2", "45.0"])
-        self.assertEqual(body[2][6], "")  # did not go through entry
-        self.assertNotEqual(body[0][6], "")
+        self.assertEqual(body[2][1:7], ["Slow", "slow@example.com", "", "2", "2", "45.0"])
+        self.assertEqual(body[2][7], "")  # did not go through entry
+        self.assertNotEqual(body[0][7], "")
         self.assertEqual(body[3][1], "'=HYPERLINK(1)")  # not run as a formula by Excel
-        self.assertEqual(body[3][9:], [f"Correct: {self.right(self.q1).text}", f"Wrong: {self.wrong(self.q2).text}"])
+        self.assertEqual(body[3][10:], [f"Correct: {self.right(self.q1).text}", f"Wrong: {self.wrong(self.q2).text}"])
         self.assertEqual(body[4][1:3], ["Absent", "absent@example.com"])
-        self.assertEqual(body[4][8], "entered, did not take the quiz")
+        self.assertEqual(body[4][9], "entered, did not take the quiz")
         emails = [r[2] for r in body]
         self.assertNotIn(self.staff.email, emails)
         self.assertTrue(Attempt.objects.filter(pk=staff_attempt.pk).exists())
@@ -750,14 +750,14 @@ class ExportTests(StaffBase):
         self.attempt(self.make_user("working@example.com", "Working"), live, answers=[self.wrong(q1)])
         row = quiz_results_rows(live)[1]
         self.assertEqual(row[:3], ["", "Working", "working@example.com"])
-        self.assertEqual(row[8], "still answering")
-        self.assertEqual(row[9:], [f"Wrong: {self.wrong(q1).text}", "Not answered"])
+        self.assertEqual(row[9], "still answering")
+        self.assertEqual(row[10:], [f"Wrong: {self.wrong(q1).text}", "Not answered"])
 
     def test_times_are_nepal_time(self):
         self.taker("a@example.com", "A", [], 1_000)
         row = quiz_results_rows(self.quiz)[1]
         attempt = Attempt.objects.get(user__username="a@example.com")
-        self.assertEqual(row[7], timezone.localtime(attempt.started_at).strftime("%Y-%m-%d %H:%M:%S"))
+        self.assertEqual(row[8], timezone.localtime(attempt.started_at).strftime("%Y-%m-%d %H:%M:%S"))
 
     def test_changelist_action_exports_one_quiz_only(self):
         other = self.make_quiz("closed", title="Other")
@@ -789,14 +789,14 @@ class ExportTests(StaffBase):
         rows = parse_csv(self.client.get(self.workshop_url("export_detail")))
         self.assertEqual(
             rows[0],
-            ["Rank", "Name", "Email", "Total score", "Total time (seconds)", "Quizzes taken",
+            ["Rank", "Name", "Email", "Phone", "Total score", "Total time (seconds)", "Quizzes taken",
              f"Day 1: {self.quiz.title}", "Day 2: Second"],
         )
         body = rows[1:]
         self.assertEqual([r[0] for r in body], ["1", "1", "3"])
         self.assertEqual({body[0][1], body[1][1]}, {"Bina", "Chandra"})
-        self.assertEqual(body[2], ["3", "आशा राई", "asha@example.com", "3", "25.0", "2", "2", "1"])
-        self.assertEqual(body[0][3:], ["3", "15.0", "1", "3", ""])
+        self.assertEqual(body[2], ["3", "आशा राई", "asha@example.com", "", "3", "25.0", "2", "2", "1"])
+        self.assertEqual(body[0][4:], ["3", "15.0", "1", "3", ""])
         self.assertEqual(len(workshop_results_rows(self.workshop)), 4)
 
 
@@ -891,7 +891,10 @@ class ListsTests(StaffBase):
         resp = self.client.post(
             reverse("admin:auth_user_add"),
             {"username": "New.Student@Example.com", "password1": "long-pass-123", "password2": "long-pass-123",
-             "usable_password": "true"},
+             "usable_password": "true",
+             # the phone inline's own hidden fields, as the add page sends them (no phone typed)
+             "profile-TOTAL_FORMS": "0", "profile-INITIAL_FORMS": "0",
+             "profile-MIN_NUM_FORMS": "0", "profile-MAX_NUM_FORMS": "1"},
         )
         self.assertEqual(resp.status_code, 302, getattr(resp, "context", None) and resp.context["adminform"].errors)
         user = User.objects.get(username="new.student@example.com")

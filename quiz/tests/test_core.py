@@ -15,7 +15,7 @@ from ..forms import parse_questions
 from ..models import Answer, Attempt, Choice, Question, Quiz, QuizEntry, Workshop
 from ..templatetags.quiz_extras import display_name, duration
 
-from .base import GRACE, KEY_MARKS, SECRET, Base, User, at, minutes, seconds
+from .base import GRACE, KEY_MARKS, SECRET, Base, User, at, minutes, next_phone, seconds
 
 
 class StatusTests(Base):
@@ -78,7 +78,8 @@ class StatusTests(Base):
 
 class SignupLoginTests(Base):
     def post_signup(self, **over):
-        data = {"full_name": "Asha Rai", "email": "asha@example.com", "password": "secret123"}
+        data = {"full_name": "Asha Rai", "email": "asha@example.com", "phone": next_phone(),
+                "password": "secret123"}
         data.update(over)
         return self.client.post(reverse("signup"), data)
 
@@ -2968,7 +2969,8 @@ class EntryStartTests(EntryBase):
             # Someone who signs up after entry closed gets an account, but not this quiz.
             self.client.logout()
             resp = self.client.post(reverse("signup"), {
-                "full_name": "Late Comer", "email": "late@example.com", "password": "secret123"})
+                "full_name": "Late Comer", "email": "late@example.com", "phone": next_phone(),
+                "password": "secret123"})
             self.assertRedirects(resp, reverse("home"))
             late = User.objects.get(username="late@example.com")
             detail = self.client.get(self.url("quiz_detail", quiz))
@@ -3238,3 +3240,31 @@ class LoadTestScriptTests(TestCase):
         script = self.load()
         self.assertEqual(script.ENTRY_OVER, views.ENTRY_OVER)
         self.assertEqual(script.ENTRY_NOT_OPEN, views.ENTRY_NOT_OPEN)
+
+    def test_every_student_of_a_run_gets_their_own_valid_phone(self):
+        from ..models import normalize_phone
+
+        script = self.load()
+        labels = ["probe"] + [f"{i:03d}" for i in range(1, 1201)]
+        phones = [script.phone_for("a1b2c3", label) for label in labels]
+        self.assertEqual(len(set(phones)), len(labels))
+        for run in ["a1b2c3", "ffffff", "000000", "my run"]:
+            for label in ["probe", "001", "999", "1200"]:
+                phone = script.phone_for(run, label)
+                self.assertEqual(normalize_phone(phone), phone, (run, label))
+
+    def test_the_signup_form_takes_the_scripts_students_and_cleanup_removes_them(self):
+        from ..models import StudentProfile
+
+        script = self.load()
+        for label in ["probe", "001", "002"]:
+            resp = self.client.post(reverse("signup"), {
+                "full_name": f"Load abc {label}", "email": f"load-abc-{label}@example.com",
+                "phone": script.phone_for("abc", label), "password": f"pw-abc-{label}", "next": "",
+            })
+            self.assertEqual(resp.status_code, 302, label)  # 200 is the form coming back
+            self.client.logout()
+        self.assertEqual(StudentProfile.objects.filter(phone__isnull=False).count(), 3)
+        call_command("cleanup_loadtest", stdout=mock.Mock())
+        self.assertFalse(User.objects.filter(username__startswith="load-").exists())
+        self.assertEqual(StudentProfile.objects.count(), 0)  # the phones are free again

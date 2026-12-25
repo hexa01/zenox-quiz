@@ -35,9 +35,9 @@
   {# The navy panel is for something to act on. An event with no quiz to wait for says so quietly under Activities. #}
   {% if featured %}
     {% if any_closed %}
-      {% include "quiz/_feature.html" with quiz=featured attempt=featured_attempt entry_state=featured_entry_state locked=featured_locked show_workshop=False %}
+      {% include "quiz/_feature.html" with quiz=featured attempt=featured_attempt entry_state=featured_entry_state locked=featured_locked played_other=featured_played_other show_workshop=False %}
     {% else %}
-      {% include "quiz/_feature.html" with quiz=featured attempt=featured_attempt entry_state=featured_entry_state locked=featured_locked show_workshop=False board_url="" %}
+      {% include "quiz/_feature.html" with quiz=featured attempt=featured_attempt entry_state=featured_entry_state locked=featured_locked played_other=featured_played_other show_workshop=False board_url="" %}
     {% endif %}
   {% elif not workshop.is_event %}
   <section class="feature" aria-labelledby="feature-title">
@@ -139,6 +139,8 @@
                   <a class="btn btn-primary btn-sm" href="{% url 'quiz_take' quiz.pk %}">Continue quiz<span class="sr-only">, {{ quiz.title }}</span></a>
                 {% elif quiz.status == 'live' and es == 'missed' %}
                   <a class="btn btn-ghost btn-sm" href="{% url 'quiz_leaderboard' quiz.pk %}">Live leaderboard<span class="sr-only">, {{ quiz.title }}</span></a>
+                {% elif quiz.status == 'live' and item.played_other %}
+                  {% include "quiz/_one_quiz.html" with other=item.played_other %}
                 {% elif quiz.status == 'live' and item.locked %}
                   {% include "quiz/_locked.html" %}
                 {% elif quiz.status == 'live' %}
@@ -151,7 +153,8 @@
                 {% elif es == 'can_enter' %}
                   <span class="small muted opens-in">entry closes in <b class="num" data-countdown="{{ quiz.entry_closes_ms }}" data-on-zero="reload"></b></span>
                   {% url 'quiz_enter' quiz.pk as enter_url %}
-                  {% if item.locked %}{% include "quiz/_locked.html" %}
+                  {% if item.played_other %}{% include "quiz/_one_quiz.html" with other=item.played_other %}
+                  {% elif item.locked %}{% include "quiz/_locked.html" %}
                   {% elif user.is_authenticated and enter_url %}<form method="post" action="{{ enter_url }}">{% csrf_token %}<button class="btn btn-primary btn-sm" type="submit" data-busy-label="Entering…">Enter quiz<span class="sr-only">, {{ quiz.title }}</span></button></form>
                   {% else %}<a class="btn btn-primary btn-sm" href="{% url 'signup' %}?next={% url 'quiz_detail' quiz.pk %}">Sign up to enter<span class="sr-only">, {{ quiz.title }}</span></a>{% endif %}
                 {% else %}

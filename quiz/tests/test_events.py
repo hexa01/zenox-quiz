@@ -20,7 +20,7 @@ from ..admin_site import today as dashboard_today
 from ..models import (
     IMAGE_MAX_BYTES, Attempt, Partner, Quiz, QuizEntry, Workshop, WorkshopPartner,
 )
-from .base import KEY_MARKS, SECRET, Base, minutes
+from .base import KEY_MARKS, SECRET, Base, minutes, next_phone
 
 # Uploads made by these tests go here, never into the project's media folder.
 MEDIA = tempfile.mkdtemp(prefix="zenox-test-media-")
@@ -1070,7 +1070,8 @@ class SignupSourceTests(TestCase):
         )
 
     def post(self, email, **extra):
-        data = {"full_name": "A Student", "email": email, "password": "secret123", **extra}
+        data = {"full_name": "A Student", "email": email, "phone": next_phone(),
+                "password": "secret123", **extra}
         return self.client.post("/signup/", data)
 
     def source_of(self, email):

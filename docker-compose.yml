@@ -24,12 +24,27 @@ services:
       timeout: 3s
       retries: 20
 
+  # Signup codes and their rate limits only (see SIGNUP_EMAIL_CODE). Nothing is
+  # kept on disk: a restart just means students mid-signup ask for a new code.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "volatile-ttl"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   web:
     build: .
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+      # Started, not healthy: the site must come up even if Redis does not.
+      redis:
+        condition: service_started
     ports:
       - "${HOST_BIND:-0.0.0.0}:${HOST_PORT:-8000}:8000"
     environment:
@@ -38,6 +53,16 @@ services:
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-*}
       CHECKIN_ROTATE_SECONDS: ${CHECKIN_ROTATE_SECONDS:-60}
       AGENT_API_ALLOW_HTTP: ${AGENT_API_ALLOW_HTTP:-0}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      SIGNUP_EMAIL_CODE: ${SIGNUP_EMAIL_CODE:-0}
+      SIGNUP_CODES_PER_EMAIL_HOUR: ${SIGNUP_CODES_PER_EMAIL_HOUR:-3}
+      MAIL_CODES_PER_EMAIL_DAY: ${MAIL_CODES_PER_EMAIL_DAY:-6}
+      SIGNUP_CODES_PER_NETWORK_HOUR: ${SIGNUP_CODES_PER_NETWORK_HOUR:-200}
+      SIGNUP_CODES_PER_DAY: ${SIGNUP_CODES_PER_DAY:-450}
+      EMAIL_HOST: ${EMAIL_HOST:-smtp.gmail.com}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
       DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
       DJANGO_TRUST_PROXY: ${DJANGO_TRUST_PROXY:-0}
       DJANGO_HTTPS_ONLY: ${DJANGO_HTTPS_ONLY:-0}

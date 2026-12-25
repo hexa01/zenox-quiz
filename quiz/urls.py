@@ -1,13 +1,14 @@
 from django.contrib.auth.views import LogoutView
 from django.urls import path
 
-from . import views
+from . import reset_views, views
 
 urlpatterns = [
     path("", views.home, name="home"),
     path("signup/", views.signup, name="signup"),
     path("login/", views.EmailLoginView.as_view(), name="login"),
     path("logout/", LogoutView.as_view(), name="logout"),
+    path("password-reset/", reset_views.password_reset, name="password_reset"),
     path("leaderboard/", views.overall_leaderboard, name="overall_leaderboard"),
     path("events/", views.events, name="events"),
     path("events/<slug:slug>/", views.event_detail, name="event_detail"),

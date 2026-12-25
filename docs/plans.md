@@ -30,10 +30,15 @@ A branded quiz site Zenox Academy can run at any workshop: students sign up, tak
 | Check-in | Per-programme mode: off, open (button), printed QR, changing QR on a screen. Scanning is the check-in: a logged-in student is recorded by the scan itself (a GET, on purpose: the code is the permission, it is idempotent and only helps the visitor); a logged-out visitor gets a 15-minute session pass and is recorded on return from login or signup | "Scan at the stall = attendance registered", with no extra button. A printed code is a link that can be forwarded, so the changing code exists for when that matters. |
 | Changing code | HMAC of a per-programme secret and the time window; `CHECKIN_ROTATE_SECONDS` (default 60) per window, accepted for its own window and the next (60 to 120 s) | 30 seconds was too fast for the stall. Nothing to store, and "New check-in code" kills every old code at once. |
 | Activities need check-in | Per-programme switch `activities_need_checkin` (off by default, needs a check-in mode). When on, a student must have today's `Attendance` row to enter or start a quiz; `quiz_start` and `quiz_enter` refuse and send them to the programme page. Pages, prizes and leaderboards stay visible to everyone. An attempt that exists can always be finished. A quiz no longer counts as attendance for such a programme | The owner wants one visit to the stall per day to unlock that day's activities. Locking only the start keeps the event page useful as an advert, and keeps the fairness rules untouched: the lock is an extra refusal, never a new way in. |
+| One activity per student | Per-programme switch `one_activity_per_student` (off by default). When on, a student with an attempt in one quiz of the programme cannot start or enter another; `quiz_start` and `quiz_enter` refuse (after the check-in lock, before the entry rules). Pages show `played_other` | Two scholarship quizzes at the AWS stall (DevOps cohort, AI/ML microdegree): a student picks one. A switch on the programme so other events keep "play everything". |
 | QR images | `segno` (pure Python, no dependencies of its own), rendered as inline SVG on staff pages only | The second added dependency. A QR encoder is not something to hand-roll, and segno needs no Pillow and writes no files. |
 | Agent API | `django-agent-content` at `/api/agent/`, used from Claude Code through `agent-content-mcp`. `quiz/agent_resources.py` lists what it may touch: programmes, partners, quizzes, questions. API keys act as the staff account `agent-bot` (no password). No deletes; new programmes are hidden and new quizzes are drafts until `show` or `publish`; no students, emails or check-in secrets; choices, points and a quiz's programme are fixed once a student has started | The third added dependency. The organiser wants to run events by talking to Claude. The package is the organiser's own, small and pure Django, and it reuses ModelForms, Django permissions and the admin history, so validation and the record of changes match the admin. Not taken: a hand-written API (more code to keep safe for the same result) and giving an assistant the admin password (it could delete, see students and could not be revoked on its own). |
 | Agent API over HTTP | HTTPS is required when `DEBUG` is off; `AGENT_API_ALLOW_HTTP=1` lifts that for a laptop reached as `http://localhost` | The key travels in a header. The server already sets `DJANGO_TRUST_PROXY=1`, which is how HTTPS behind nginx is recognised. |
 | Question sets | Two settings per quiz: shuffle, and questions per student (a random set from a larger pool). The set is fixed at Start and stored on the attempt; the choice order is worked out from the attempt, not stored | A stall quiz is open all day and students play one after another, so the same questions in the same order get passed along. Per quiz, off by default, so classroom quizzes are unchanged. No difficulty levels: the pool is written at an even level instead. |
+| Phone number | Asked for at signup, required by the form, optional in the database; stored in `StudentProfile`, one row per student, unique | Django's user table cannot take a column without replacing the user model, which is a risky change on a live site. The plan is to move to our own user model after the AWS event, with a rehearsal on a copy of the live database, copy the phones across and drop this table. |
+| Email code at signup | Optional (`SIGNUP_EMAIL_CODE`, off by default): a 6-digit code by email before the account is created. Codes and rate limits in Redis; mail through Gmail SMTP | Fake and mistyped emails. Behind a switch so a mail problem on the day cannot block signups. Redis (one container, the `redis` client) because the limits have to be shared by every worker and survive cleared cookies; it is used for nothing else, so an outage only touches code signups. |
+| Forgot password | `/password-reset/`: a 6-digit code by email, then a new password, on one page in two steps like signup. Codes in the same Redis cache under their own keys; the page never says whether an email has an account; staff accounts are excluded. Works with `SIGNUP_EMAIL_CODE` on or off | Students forget passwords at a stall and an organiser should not have to reset each one. A code rather than a link, so it is the same machinery, limits and tests as the signup code and needs no new dependency. |
+| Mail limits | Per inbox: 3 codes an hour for signup and 3 for reset, and 6 a day for both together (`MAIL_CODES_PER_EMAIL_DAY`). Per network and per day for the whole site, shared by both | One free Gmail account sends 500 mails a day; one person must not be able to use that up. |
 | Theme | zenoxacademy.com tokens: orange gradient, navy, Poppins / Inter / Space Grotesk, light default with dark toggle | Brand consistency. |
 
 ## Done
@@ -61,13 +66,21 @@ A branded quiz site Zenox Academy can run at any workshop: students sign up, tak
 
 - Attendance and check-in (branch `events`, on trial, not deployed): attendance list with CSV export, four check-in modes, printable and changing QR pages in the admin, "N checked in today" on the dashboard
 
+- One activity per student (branch `events`, on trial, not deployed): the setting on the programme form and in the agent API, the server gate, `played_other` in the page contexts, `quiz/tests/test_one_quiz.py`
 - Activities need check-in (branch `events`, on trial, not deployed): the setting on the programme form, the server gate on starting and entering, `locked` in the page contexts, pre-flight and "Open now" lines, "Check-in required" on the dashboard, `quiz/tests/test_activity_gate.py`
 
 - Agent API (branch `events`, built, not deployed to the server): `/api/agent/` with programmes, partners, quizzes and questions, the show, hide, feature, publish and set-choices actions, cover and logo uploads, `manage.py agent_key` to make, list and revoke keys, the keys in the admin under Agent content, `AGENT_API_ALLOW_HTTP` for a laptop
 
 - Question sets (branch `events`, built, not deployed): `Quiz.shuffle`, `Quiz.questions_per_student`, the set drawn at Start, take, autosave, submit, grading and review over the student's own set, pre-flight notes, "Not in their set" in the CSV, both settings in the admin and the agent API, `quiz/tests/test_question_sets.py`
 
+- Signup phone number and email code (branch `events`, built, not deployed): `StudentProfile`, the phone in the admin, `quiz/signup_codes.py`, the code step on the signup page, the `redis` service, `quiz/tests/test_signup_codes.py`
+- Forgot password and the per-inbox daily mail cap (branch `events`, built, not deployed): `quiz/reset_views.py`, `quiz/reset_codes.py`, `quiz/emails.py` (all mail wording), the link on the log-in page, `MAIL_CODES_PER_EMAIL_DAY`, `quiz/tests/test_password_reset.py`
+
 ## Known limits
+
+- Gmail SMTP sends 500 mails a day and may slow down a burst, such as a class of 100 signing up in the same minute. Sending from the academy's own domain through a mail service would lift that.
+- Forgot password sends no mail to an address without an account, so that request answers faster than a real one; the page text is the same. Staff accounts reset with `manage.py changepassword`. There is no "change password" page for a logged-in student yet.
+- The email code does not stop one person signing up with several real addresses.
 
 - With a question pool, the settings are not locked once students have started: changing them mid-quiz leaves earlier students with a different number of questions on the same leaderboard.
 - Shuffling does not hide the order the choices were written in from a student who reads the page source (the choice ids give it away). Vary where the correct choice is written.
@@ -91,7 +104,8 @@ A branded quiz site Zenox Academy can run at any workshop: students sign up, tak
 - Presenter view: full-screen leaderboard for the projector
 - Optional join code so only people in the room can sign up
 - Multi-answer and short-text question types
-- Password reset by email (currently an organiser resets it in the admin)
+- Welcome mail after signup: the wording is written (`WELCOME_SUBJECT`, `WELCOME_BODY` in `quiz/emails.py`) but nothing sends it yet
+- Change password for a logged-in student (forgot password by email is done)
 - Days 2 and 3: replace the starter questions with ones from the final slide decks
 - Custom session labels instead of "Day N"
 - Games as a second kind of activity, shown inside an event when linked to one and under a public "Games" page otherwise

@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 
 from ..models import Attempt
-from .base import Base, minutes
+from .base import Base, minutes, next_phone
 
 User = get_user_model()
 
@@ -16,7 +16,8 @@ class SignupPasswordTests(Base):
         with the password exactly as it was typed (phone keyboards add a trailing space)."""
         typed = "hello123 "
         resp = self.client.post(
-            reverse("signup"), {"full_name": "Asha", "email": "asha@example.com", "password": typed}
+            reverse("signup"),
+            {"full_name": "Asha", "email": "asha@example.com", "phone": next_phone(), "password": typed},
         )
         self.assertRedirects(resp, reverse("home"), fetch_redirect_response=False)
         self.assertTrue(User.objects.get(username="asha@example.com").check_password(typed))
@@ -27,7 +28,8 @@ class SignupPasswordTests(Base):
 
     def test_a_password_of_only_spaces_is_still_accepted_or_refused_cleanly(self):
         resp = self.client.post(
-            reverse("signup"), {"full_name": "Asha", "email": "asha@example.com", "password": "      "}
+            reverse("signup"),
+            {"full_name": "Asha", "email": "asha@example.com", "phone": next_phone(), "password": "      "},
         )
         self.assertIn(resp.status_code, (200, 302))
 

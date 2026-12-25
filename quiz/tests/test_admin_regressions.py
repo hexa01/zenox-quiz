@@ -250,3 +250,27 @@ class StaleAdminPageTests(StaffBase):
         for referer in ("https://evil.example/admin/", "/quiz/1/", ""):
             resp = strict.post(reverse("admin:logout"), {}, HTTP_REFERER=referer)
             self.assertRedirects(resp, reverse("admin:index"), fetch_redirect_response=False)
+
+
+class PhoneInExportsTests(StaffBase):
+    """The organiser's CSV files carry the phone a student gave; public pages never do."""
+
+    def test_phone_is_in_the_results_csv_and_never_on_public_pages(self):
+        from ..exports import quiz_results_rows, workshop_results_rows
+        from ..models import StudentProfile
+
+        quiz = self.make_quiz("closed")
+        winner = self.make_user("winner@example.com", "Winner")
+        StudentProfile.objects.create(user=winner, phone="9812345678")
+        self.attempt(winner, quiz, answers=[self.right(q) for q in quiz.questions.all()])
+        self.assertEqual(quiz_results_rows(quiz)[1][3], "9812345678")
+        self.assertEqual(workshop_results_rows(quiz.workshop)[1][3], "9812345678")
+        self.client.logout()
+        for url in (
+            reverse("quiz_leaderboard", args=[quiz.pk]),
+            reverse("quiz_review", args=[quiz.pk]),
+            reverse("workshop_leaderboard", args=[quiz.workshop.slug]),
+            reverse("overall_leaderboard"),
+            reverse("home"),
+        ):
+            self.assertNotContains(self.client.get(url), "9812345678")

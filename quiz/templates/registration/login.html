@@ -13,6 +13,7 @@
     {% include "registration/_fields.html" %}
     <button class="btn btn-primary btn-lg btn-block" type="submit" data-busy-label="Logging in…">Log in</button>
   </form>
+  <p class="small muted"><a class="accent" href="{% url 'password_reset' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Forgot your password?</a></p>
   <p class="small muted">New here? <a class="accent" href="{% url 'signup' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Create an account</a></p>
 </div>
 {% endblock %}

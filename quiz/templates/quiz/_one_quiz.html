@@ -1,0 +1,4 @@
+{% comment %}
+"One activity per student": this student already started another quiz of this
+programme, so this one is closed to them. Needs `other` (that quiz).
+{% endcomment %}<p class="locked">{% include "quiz/icons/lock.html" %}<span>You played “{{ other.title }}”. Each student can play one activity here.</span></p>

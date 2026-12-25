@@ -8,7 +8,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.text import slugify
 
-from .models import Answer, Attempt, Attendance, Quiz, QuizEntry, display_tenths
+from .models import Answer, Attempt, Attendance, Quiz, QuizEntry, StudentProfile, display_tenths
 from .views import ranked_attempts, workshop_standings
 
 BOM = "﻿"  # makes Excel read the file as UTF-8, so Devanagari names survive
@@ -59,7 +59,7 @@ def quiz_results_rows(quiz):
     quiz.finalize_expired()
     questions = list(quiz.questions.prefetch_related("choices"))
     header = [
-        "Rank", "Name", "Email", "Score", "Out of", "Time taken (seconds)",
+        "Rank", "Name", "Email", "Phone", "Score", "Out of", "Time taken (seconds)",
         "Entered (Nepal time)", "Started (Nepal time)", "Submitted (Nepal time)",
     ] + [f"Q{i}: {q.text}" for i, q in enumerate(questions, start=1)]
 
@@ -87,6 +87,7 @@ def quiz_results_rows(quiz):
             for q in questions
         ]
 
+    phones = _phones([a.user_id for a in done + working] + [e.user_id for e in entries])
     rows = [header]
     for a in done:
         rows.append(
@@ -94,6 +95,7 @@ def quiz_results_rows(quiz):
                 a.rank,
                 _safe(_name(a.user.first_name, a.user.username)),
                 _safe(a.user.email or a.user.username),
+                phones.get(a.user_id, ""),
                 a.score,
                 a.max_score,
                 _seconds(a.duration_ms),
@@ -109,6 +111,7 @@ def quiz_results_rows(quiz):
                 "",
                 _safe(_name(a.user.first_name, a.user.username)),
                 _safe(a.user.email or a.user.username),
+                phones.get(a.user_id, ""),
                 "", "", "",
                 _when(entered_at.get(a.user_id)),
                 _when(a.started_at),
@@ -125,6 +128,7 @@ def quiz_results_rows(quiz):
                     "",
                     _safe(_name(e.user.first_name, e.user.username)),
                     _safe(e.user.email or e.user.username),
+                    phones.get(e.user_id, ""),
                     "", "", "",
                     _when(e.created_at),
                     "",
@@ -148,7 +152,7 @@ def workshop_results_rows(workshop):
     """
     quizzes = list(Quiz.objects.filter(workshop=workshop, is_published=True))
     header = [
-        "Rank", "Name", "Email", "Total score", "Total time (seconds)", "Quizzes taken",
+        "Rank", "Name", "Email", "Phone", "Total score", "Total time (seconds)", "Quizzes taken",
     ] + [f"Day {q.day}: {q.title}" for q in quizzes]
 
     standings = workshop_standings(workshop)
@@ -165,6 +169,7 @@ def workshop_results_rows(workshop):
         .objects.filter(pk__in=[r["user_id"] for r in standings])
         .values_list("pk", "email")
     )
+    phones = _phones(emails)
     rows = [header]
     for r in standings:
         rows.append(
@@ -172,6 +177,7 @@ def workshop_results_rows(workshop):
                 r["rank"],
                 _safe(r["name"]),
                 _safe(emails.get(r["user_id"]) or r["user__username"]),
+                phones.get(r["user_id"], ""),
                 r["score"],
                 _seconds(r["duration_ms"]),
                 r["quizzes"],
@@ -185,23 +191,34 @@ def workshop_results_csv(workshop):
     return csv_response(_filename(workshop.name, "standings"), workshop_results_rows(workshop))
 
 
+def _phones(user_ids):
+    """{user id: phone} for the students who gave one, in one query. For organisers only."""
+    return dict(
+        StudentProfile.objects.filter(user_id__in=list(user_ids), phone__isnull=False)
+        .values_list("user_id", "phone")
+    )
+
+
 def attendance_rows(attendance):
     """One row per student per day for a queryset of Attendance, newest first.
 
     Staff accounts are left out. The check-in secret and codes are never exported.
     """
-    rows = [["Programme", "Day", "Name", "Email", "Recorded at (Nepal time)", "How"]]
-    for a in (
+    rows = [["Programme", "Day", "Name", "Email", "Phone", "Recorded at (Nepal time)", "How"]]
+    records = list(
         attendance.filter(user__is_staff=False)
         .select_related("user", "workshop")
         .order_by("-day", "workshop__name", "created_at", "id")
-    ):
+    )
+    phones = _phones([a.user_id for a in records])
+    for a in records:
         rows.append(
             [
                 _safe(a.workshop.name),
                 a.day.isoformat(),
                 _safe(_name(a.user.first_name, a.user.username)),
                 _safe(a.user.email or a.user.username),
+                phones.get(a.user_id, ""),
                 _when(a.created_at),
                 a.get_source_display(),
             ]

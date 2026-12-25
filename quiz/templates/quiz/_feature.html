@@ -40,6 +40,9 @@ page's check-in state, when the block is on the same page).
       {% if live %}<a class="btn btn-primary btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">Live leaderboard</a>{% endif %}
       <a class="btn btn-ghost btn-lg" href="{% url 'quiz_detail' quiz.pk %}">Quiz details</a>
       {% if not user.is_authenticated %}<a class="btn btn-ghost btn-lg" href="{% url 'login' %}?next={% url 'quiz_detail' quiz.pk %}">Log in</a>{% endif %}
+    {% elif played_other and live or played_other and es == 'can_enter' %}
+      {% include "quiz/_one_quiz.html" with other=played_other %}
+      <a class="btn btn-ghost btn-lg" href="{% url 'quiz_leaderboard' quiz.pk %}">{% if live %}Live leaderboard{% else %}Leaderboard{% endif %}</a>
     {% elif locked and live or locked and es == 'can_enter' %}
       {% include "quiz/_locked.html" with where="below" %}
       {% if not checkin %}<a class="btn btn-primary btn-lg" href="{{ quiz.workshop.get_absolute_url }}#checkin-title">See the event<span class="sr-only">, {{ quiz.workshop.name }}</span></a>{% endif %}

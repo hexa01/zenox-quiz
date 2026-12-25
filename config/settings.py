@@ -38,7 +38,8 @@ CSRF_TRUSTED_ORIGINS = [
 # Behind a reverse proxy / tunnel that terminates HTTPS (Caddy, nginx, Cloudflare
 # Tunnel...): trust its X-Forwarded-Proto header so Django knows the request was
 # secure. Only turn this on when students can reach the app only through the proxy.
-if os.environ.get("DJANGO_TRUST_PROXY", "0") == "1":
+TRUST_PROXY = os.environ.get("DJANGO_TRUST_PROXY", "0") == "1"
+if TRUST_PROXY:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 # Set DJANGO_HTTPS_ONLY=1 once every student reaches the site over https://.
 # Leave it off for plain http://<laptop-ip>:8000 on classroom Wi-Fi, or logins break.
@@ -158,7 +159,26 @@ DATABASES = {
 
 # Leaderboards are polled by every open tab every 5 seconds. The ranked rows are
 # kept in a per-process memory cache for this many seconds (0 = no caching).
-CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    # Signup codes and their rate limits (quiz/signup_codes.py). These have to be
+    # shared by every gunicorn worker, so the server uses Redis (REDIS_URL). Without
+    # it (tests, runserver: one process) a memory cache does. Nothing else uses this
+    # cache, so a Redis outage only stops signups that need a code.
+    "signup": (
+        {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": os.environ["REDIS_URL"],
+            "KEY_PREFIX": "zenox",
+            "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2},
+        }
+        if os.environ.get("REDIS_URL")
+        else {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "signup-codes",
+        }
+    ),
+}
 LEADERBOARD_CACHE_SECONDS = _env_int("LEADERBOARD_CACHE_SECONDS", 2)
 if "test" in sys.argv[1:2]:
     LEADERBOARD_CACHE_SECONDS = 0  # tests assert on leaderboards right after writing rows
@@ -175,6 +195,39 @@ CHECKIN_ROTATE_SECONDS = max(10, _env_int("CHECKIN_ROTATE_SECONDS", 60))
 AGENT_CONTENT_ADMIN_BASE = "unfold.admin.ModelAdmin"
 AGENT_CONTENT_MAX_UPLOAD = 2_000_000
 AGENT_CONTENT_REQUIRE_HTTPS = False if os.environ.get("AGENT_API_ALLOW_HTTP", "0") == "1" else None
+
+# Email code at signup. Off: signup creates the account straight away, as before.
+# On: the student gets a 6-digit code by email and the account is created only
+# after they type it in. Codes and limits live in the "signup" cache above.
+SIGNUP_EMAIL_CODE = os.environ.get("SIGNUP_EMAIL_CODE", "0") == "1"
+SIGNUP_CODE_MINUTES = max(1, _env_int("SIGNUP_CODE_MINUTES", 10))  # how long a code works
+SIGNUP_CODE_RESEND_SECONDS = max(5, _env_int("SIGNUP_CODE_RESEND_SECONDS", 60))
+SIGNUP_CODE_FREE_TRIES = max(1, _env_int("SIGNUP_CODE_FREE_TRIES", 2))  # wrong tries with no wait
+SIGNUP_CODE_TRY_WAIT_SECONDS = max(1, _env_int("SIGNUP_CODE_TRY_WAIT_SECONDS", 15))
+SIGNUP_CODE_MAX_TRIES = max(2, _env_int("SIGNUP_CODE_MAX_TRIES", 10))  # then a new code is needed
+SIGNUP_CODES_PER_EMAIL_HOUR = max(1, _env_int("SIGNUP_CODES_PER_EMAIL_HOUR", 3))
+# Signup and password-reset code mails to one inbox in a day, counted together.
+MAIL_CODES_PER_EMAIL_DAY = max(1, _env_int("MAIL_CODES_PER_EMAIL_DAY", 6))
+# One Wi-Fi network shows up as one address, so a class or a stall shares this limit.
+SIGNUP_CODES_PER_NETWORK_HOUR = max(1, _env_int("SIGNUP_CODES_PER_NETWORK_HOUR", 200))
+# Gmail lets a free account send 500 mails a day and blocks it for a day beyond that.
+SIGNUP_CODES_PER_DAY = max(1, _env_int("SIGNUP_CODES_PER_DAY", 450))
+
+# Outgoing mail (the signup and password-reset codes; wording in quiz/emails.py). With no account set, mails are
+# printed to the log instead of sent, which is what local development wants.
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = _env_int("EMAIL_PORT", 587)
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "1") == "1"
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_TIMEOUT = _env_int("EMAIL_TIMEOUT", 10)  # seconds; a signup never hangs on the mail server
+DEFAULT_FROM_EMAIL = os.environ.get("EMAIL_FROM", "") or (
+    f"Zenox Academy <{EMAIL_HOST_USER}>" if EMAIL_HOST_USER else "Zenox Academy <no-reply@localhost>"
+)
+if not EMAIL_HOST_USER:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+if "test" in sys.argv[1:2]:
+    EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 
 # Workshop accounts: keep signup friction low.
 AUTH_PASSWORD_VALIDATORS = [

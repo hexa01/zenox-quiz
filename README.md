@@ -71,6 +71,34 @@ Check-in only works on the days of the event (first day to last day) and while i
 
 **Activities need check-in.** Tick this under "Check-in and attendance" (it needs a check-in mode other than Off) when students should come to the stall before they play. Everyone can still open the event page and see its activities, prizes and leaderboards, but a student can only enter or start a quiz after checking in that day; until then they are told "Check in at the Zenox stall to play." One check-in unlocks every activity of that day, and an event of several days needs one each day. A quiz a student has already started can always be finished, also after midnight or if you switch the setting on halfway. With the setting on, taking a quiz no longer puts a student on the attendance list by itself: the check-in does. Staff accounts are never locked. The quiz page ("Ready for class?") and "Open now" show how many have checked in today, and warn you when nobody could check in (check-in is off, or today is not one of the event's days), because then nobody could start. "Today" marks such events with "Check-in required". To let in a student who cannot scan, add them on the Attendance list.
 
+**One activity per student.** Tick this under "Activities" on the event or workshop when each activity has its own prize and a student has to choose one (for example two scholarship quizzes at a stall). A student who has started one activity there cannot start another: the others show "You played … Each student can play one activity here." Everyone can still see every quiz and leaderboard, and the quiz a student chose can always be finished. It is off unless you tick it, so other programmes let students play everything. Staff accounts are not limited. Say what the prize is in each quiz's Description: it shows under the quiz title.
+
+### Signup: phone number and email code
+
+**Phone number.** The signup form asks for a mobile number (10 digits; `+977`, spaces and dashes are fine). One account per number. It is shown only in the admin, on the student's page and in the Students list, where you can also search by it. Students from before this was added have none, and accounts you make in the admin do not need one.
+
+**Email code (optional).** With `SIGNUP_EMAIL_CODE=1` in `.env`, signing up takes one more step, so every account has an email address that really works:
+
+1. The student fills in the form and presses Sign up. Nothing is created yet.
+2. The details lock, and a 6-digit code goes to their email. They can press "Change details" to fix a typo, or "Send a new code" after a minute.
+3. They type the code and press Sign up. Now the account exists.
+
+Set it up once:
+
+- Turn on 2-Step Verification for the Gmail account, create an "App password" under Google Account → Security, and put the account and that password in `.env` as `EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD`. The normal Gmail password does not work.
+- Set `SIGNUP_EMAIL_CODE=1` and run `docker compose up -d`.
+
+Things to know:
+
+- **If mail misbehaves on the day**, set `SIGNUP_EMAIL_CODE=0` and run `docker compose up -d`. Signup works as before, without the code step.
+- **A free Gmail account sends 500 mails a day**, shared with the mail you write from it by hand, and Google blocks it for a day beyond that. The site stops at 450 codes a day. A separate Gmail account for the codes keeps your own inbox out of it.
+- **Limits:** a new code once a minute, 3 an hour per email, 6 a day per email (signup and password-reset codes counted together, `MAIL_CODES_PER_EMAIL_DAY`), 200 an hour per Wi-Fi network (a whole class shares one), 450 a day for the whole site. Two wrong codes are free; after that there is a 15-second wait between tries, and after 10 tries the student needs a new code. A student who hits a limit is told to ask a Zenox team member: make their account in the admin under Students → Add.
+- **Codes live in Redis** (the `redis` container) for 10 minutes and are never written to the database. If Redis is down, only signups that need a code are affected; with the setting at `0` it is not used at all.
+- **Accounts made in the admin skip the code**, and logging in never asks for one.
+- **The wording of every mail** is in `quiz/emails.py`, as plain text at the top of the file.
+
+**Forgot password.** The log-in page has a "Forgot your password?" link to `/password-reset/`. The student types their email, gets a 6-digit code by mail, and types the code with a new password; that logs them in and logs the account out everywhere else. It works whether `SIGNUP_EMAIL_CODE` is on or off, but it needs the Gmail account above (and Redis in Docker) to send the code. The page always says "If there is an account for that email, we have sent it a 6-digit code", so nobody can use it to find out who has an account; a student who gets no mail has probably typed another address than the one they signed up with. The code rules and limits are those of the signup code, and the mails count against the same daily totals. Staff and admin accounts cannot be reset this way: use `docker compose exec web python manage.py changepassword <email>`. A student who is stuck can also be given a new password in the admin, on their page under Students.
+
 ### A quiz that runs all day (a stall)
 
 In class everyone takes the quiz at the same moment, so they all get the same questions. At a stall students play one after another, so set the quiz up differently. Open the quiz in the admin:
@@ -111,6 +139,11 @@ Compose refuses to start with a clear message if one is missing.
 | `SEED_DEMO` | `1` = also load the demo workshops, hidden from students |
 | `CHECKIN_ROTATE_SECONDS` | Check-in with a changing QR code: seconds one code stays on the screen (default `60`, at least `10`). A scanned code keeps working for one more window |
 | `AGENT_API_ALLOW_HTTP` | `1` = the agent API (`/api/agent/`) also answers over plain `http://`. Only for a laptop reached as `http://localhost`; keep `0` (default) on a server. See "Manage the site with Claude" in section 2 |
+| `SIGNUP_EMAIL_CODE` | `1` = students confirm a 6-digit code sent to their email before the account is created. `0` (default) = no code step. |
+| `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` | The mail account that sends the codes (for Gmail, an App password). Empty = mails are printed to the log. `EMAIL_HOST` and `EMAIL_PORT` default to Gmail. |
+| `SIGNUP_CODES_PER_EMAIL_HOUR`, `SIGNUP_CODES_PER_NETWORK_HOUR`, `SIGNUP_CODES_PER_DAY` | Limits on codes (signup and password reset): 3, 200 and 450 by default. |
+| `MAIL_CODES_PER_EMAIL_DAY` | Code mails to one inbox in a day, signup and password reset together: 6 by default. |
+| `REDIS_URL` | Where signup codes are kept. Docker sets it to the `redis` container; leave it out otherwise. |
 
 The other settings are explained inside `.env.example`.
 
@@ -244,7 +277,7 @@ Simplest: a free Cloudflare quick tunnel. No domain or account needed.
 3. It prints an address like `https://random-words.trycloudflare.com`. Share that.
    The address changes every time you restart the tunnel.
 
-With nginx already on the server: copy `deploy/nginx-lms.zenoxacademy.com.conf` into nginx (the steps are at the top of that file), set `HOST_BIND=127.0.0.1` and a free `HOST_PORT`, and use the settings below with your domain.
+With nginx already on the server: copy `deploy/nginx-events.zenoxacademy.com.conf` into nginx (the steps are at the top of that file), set `HOST_BIND=127.0.0.1` and a free `HOST_PORT`, and use the settings below with your domain.
 
 For something permanent: a small cloud server (any VPS with Docker), a domain
 pointing at it, and a reverse proxy such as Caddy in front for HTTPS. Then set:
@@ -277,6 +310,22 @@ Run these in the project folder.
 | Create the starter quizzes | `docker compose exec web python manage.py seed_workshop` |
 
 Database changes ("migrations") are applied automatically on every start.
+
+### Updating a server that is already running
+
+```bash
+cd /path/to/zenox-quiz
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > backup-$(date +%F-%H%M).sql.gz
+git pull
+nano .env                        # add any new settings (compare with .env.example)
+docker compose up -d --build     # rebuilds, starts new services (Redis), applies migrations
+docker compose ps                # db, redis and web should be "healthy"
+docker compose logs --tail 50 web
+```
+
+Settings a server needs behind nginx or Cloudflare: `DJANGO_ALLOWED_HOSTS` (the domain), `DJANGO_CSRF_TRUSTED_ORIGINS` (`https://` plus the domain; without it every form answers 403), `DJANGO_TRUST_PROXY=1`. For the signup and password-reset codes: `SIGNUP_EMAIL_CODE=1`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`. The password reset sends mail whether or not `SIGNUP_EMAIL_CODE` is on, so set the two `EMAIL_` values on any public server.
+
+Changing the domain: see the note at the top of `deploy/nginx-events.zenoxacademy.com.conf`.
 
 ### Backup and restore
 

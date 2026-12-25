@@ -206,6 +206,12 @@ class Workshop(models.Model):
         help_text="Students must check in today before they can start a quiz in this "
         "event. Everyone can still see the page and the leaderboard.",
     )
+    one_activity_per_student = models.BooleanField(
+        "One activity per student",
+        default=False,
+        help_text="A student who has started one activity here (a quiz, for now) cannot start another one. "
+        "Use it when each activity has its own prize and a student has to choose one.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -849,6 +855,65 @@ class SignupSource(models.Model):
 
     def __str__(self):
         return f"{self.user} signed up from {self.workshop or 'the site'}"
+
+
+def normalize_phone(value):
+    """A Nepal mobile number as its 10 digits, or "" when the text is not one.
+
+    Spaces, dashes and brackets are dropped, and so is the country code, so
+    "+977 98XX-XXXXXX" and "98XXXXXXXX" are the same number.
+    """
+    text = str(value or "").strip()
+    digits = "".join(ch for ch in text if ch in "0123456789")
+    if text.startswith("+"):
+        # Written with a country code: it has to be Nepal's, and it is not part of
+        # the number ("+977 9841234" is a short number, not 9779841234).
+        if not digits.startswith("977"):
+            return ""
+        digits = digits[3:]
+    elif digits.startswith("00977"):
+        digits = digits[5:]
+    elif digits.startswith("977") and len(digits) == 13:
+        digits = digits[3:]
+    if len(digits) == 10 and digits[0] == "9" and digits[1] in "678":
+        return digits
+    return ""
+
+
+class StudentProfile(models.Model):
+    """What we know about a student beyond Django's user: for now, their phone.
+
+    Django's user table cannot take new columns without replacing the user
+    model, so the phone lives here, one row per student. Asked for at signup;
+    students from before that, and accounts made in the admin, may have none.
+    Never shown on a public page.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, related_name="profile", on_delete=models.CASCADE
+    )
+    phone = models.CharField(
+        max_length=20,  # as typed ("+977 98XX-XXXXXX"); stored as its 10 digits
+        null=True,
+        blank=True,
+        unique=True,
+        help_text="Mobile number, 10 digits. One account per number.",
+    )
+
+    def __str__(self):
+        return self.phone or "No phone"
+
+    def clean(self):
+        super().clean()
+        if self.phone:
+            phone = normalize_phone(self.phone)
+            if not phone:
+                raise ValidationError({"phone": "Enter a 10-digit mobile number."})
+            self.phone = phone
+
+    def save(self, *args, **kwargs):
+        self.phone = self.phone or None  # empty is "none", never a shared "" value
+        super().save(*args, **kwargs)
 
 
 class Attendance(models.Model):

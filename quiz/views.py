@@ -19,7 +19,11 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .context_processors import get_current_workshop
-from .forms import EmailLoginForm, ImportQuestionsForm, SignupForm, parse_questions
+from . import signup_codes
+from .forms import (
+    EMAIL_TAKEN, PHONE_TAKEN, EmailLoginForm, ImportQuestionsForm, SignupForm, create_student,
+    email_taken, parse_questions, phone_taken,
+)
 from .models import (
     Answer,
     Attempt,
@@ -71,6 +75,7 @@ def _my_attempt(request, quiz):
 ENTRY_NOT_OPEN = "Entry hasn't opened yet."
 ENTRY_OVER = "Entry for this quiz is over."
 CHECKIN_REQUIRED = "Check in at the Zenox stall to play."
+ONE_ACTIVITY = "You have already played “{title}”. Each student can play one activity here."
 
 
 def _entered_ids(user, quizzes, attempts=()):
@@ -282,30 +287,138 @@ def _signup_workshop(source, next_url):
     return None
 
 
+def _finish_signup(request, user, source, next_url):
+    """A new account exists: note where it came from, log it in, go on."""
+    # Which event or workshop brought this student in. Never blocks the signup.
+    try:
+        SignupSource.objects.create(user=user, workshop=_signup_workshop(source, next_url))
+    except Exception:  # noqa: BLE001
+        pass
+    login(request, user)
+    _finish_pending_checkins(request)
+    return redirect(next_url or "home")
+
+
+def _taken_message(data):
+    return EMAIL_TAKEN if email_taken(data["email"]) else PHONE_TAKEN
+
+
 def signup(request):
     if request.user.is_authenticated:
         return redirect("home")
-    form = SignupForm(request.POST or None)
     data = request.POST if request.method == "POST" else request.GET
     next_url = _safe_next(request, data.get("next")) or ""
     source = (data.get("from") or "").strip()
+    if settings.SIGNUP_EMAIL_CODE:
+        try:
+            return _signup_with_code(request, source, next_url)
+        except signup_codes.Unavailable:
+            # Only step one posts the details; the code page's buttons post none.
+            details = request.method == "POST" and not request.POST.get("action")
+            form = SignupForm(request.POST if details else None)
+            return _signup_page(request, form, source, next_url, error=signup_codes.UNAVAILABLE)
+    form = SignupForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         try:
             user = form.save()
         except IntegrityError:
-            form.add_error("email", "An account with this email already exists. Log in instead.")
+            form.add_error(None, _taken_message(form.cleaned_data))
         else:
-            # Which event or workshop brought this student in. Never blocks the signup.
-            try:
-                SignupSource.objects.create(user=user, workshop=_signup_workshop(source, next_url))
-            except Exception:  # noqa: BLE001
-                pass
-            login(request, user)
-            _finish_pending_checkins(request)
-            return redirect(next_url or "home")
+            return _finish_signup(request, user, source, next_url)
+    return _signup_page(request, form, source, next_url)
+
+
+def _signup_page(request, form, source, next_url, **extra):
     return render(
-        request, "registration/signup.html", {"form": form, "next": next_url, "source": source}
+        request, "registration/signup.html", {"form": form, "next": next_url, "source": source, **extra}
     )
+
+
+def _details_form(pending):
+    """The signup form filled in again from a waiting signup (never the password)."""
+    return SignupForm(initial={name: pending.get(name) for name in ("full_name", "email", "phone")})
+
+
+def _code_page(request, pending, source, next_url, code_error="", notice=""):
+    """The second step: the details, locked, and the field for the code."""
+    form = _details_form(pending)
+    for field in form.fields.values():
+        field.disabled = True
+        field.help_text = ""
+    form.fields["password"].widget.attrs["placeholder"] = "••••••••"
+    return _signup_page(
+        request, form, source, next_url,
+        code_step=True, email=pending["email"], code_error=code_error, notice=notice,
+        resend_in=pending.get("resend_in", 0), minutes=settings.SIGNUP_CODE_MINUTES,
+    )
+
+
+def _forget_signup(request):
+    """Drop the waiting signup. The account's fate is already decided when this runs,
+    so a cache that fails here must not turn a finished signup into an error page."""
+    try:
+        signup_codes.clear(request)
+    except signup_codes.Unavailable:
+        request.session.pop(signup_codes.SESSION_KEY, None)
+
+
+def _signup_with_code(request, source, next_url):
+    """Signup with an email code: the account is created only once the code is right.
+
+    Step one is the usual form. When it is valid a code is emailed and the page
+    shows the details locked with a field for the code. The buttons on that page
+    post an `action`: verify, resend, or edit (go back and change the details).
+    """
+    pending = signup_codes.waiting(request)
+    if request.method != "POST":
+        if pending:
+            return _code_page(request, pending, source, next_url)
+        return _signup_page(request, SignupForm(), source, next_url)
+
+    action = request.POST.get("action", "")
+    if action in ("verify", "resend", "edit") and pending is None:
+        return _signup_page(request, SignupForm(), source, next_url, error=signup_codes.EXPIRED)
+
+    if action == "edit":
+        return _signup_page(request, _details_form(pending), source, next_url)
+
+    if action == "resend":
+        error = signup_codes.start(request, pending, resend=True)
+        pending = signup_codes.waiting(request) or pending
+        if error:
+            return _code_page(request, pending, source, next_url, code_error=error)
+        return _code_page(request, pending, source, next_url, notice="We sent a new code. The old one no longer works.")
+
+    if action == "verify":
+        result, detail = signup_codes.check(request, request.POST.get("code", ""))
+        if result == signup_codes.GONE:
+            return _signup_page(request, SignupForm(), source, next_url, error=detail)
+        if result != signup_codes.OK:
+            pending = signup_codes.waiting(request) or pending
+            return _code_page(request, pending, source, next_url, code_error=detail)
+        # Somebody else may have taken the email (in any spelling) or the phone while
+        # this code was on its way: check again, then let the database have the last word.
+        user = None
+        if not email_taken(detail["email"]) and not phone_taken(detail["phone"]):
+            try:
+                user = create_student(detail)
+            except IntegrityError:
+                pass
+        _forget_signup(request)
+        if user is None:
+            return _signup_page(
+                request, _details_form(detail), source, next_url, error=_taken_message(detail)
+            )
+        return _finish_signup(request, user, source, next_url)
+
+    # Step one: the details.
+    form = SignupForm(request.POST)
+    if form.is_valid():
+        error = signup_codes.start(request, form.pending_data())
+        if error is None:
+            return _code_page(request, signup_codes.waiting(request), source, next_url)
+        form.add_error(None, error)
+    return _signup_page(request, form, source, next_url)
 
 
 def csrf_failure(request, reason=""):
@@ -435,9 +548,17 @@ def _workshop_page(request, workshop, active=None):
     # After that, so a check-in finished by this very request unlocks the page.
     checkin_state = _checkin_state(request, workshop)
     locked = _locked_for(request, workshop, checkin_state)
+    # "One activity per student": the first quiz this student started here closes the rest.
+    chosen = None
+    if workshop is not None and workshop.one_activity_per_student and mine and not request.user.is_staff:
+        first = min(mine.values(), key=lambda a: (a.started_at, a.id))
+        chosen = next(q for q in quizzes if q.id == first.quiz_id)
+        if featured is not None and featured.id not in mine and chosen.status == "live":
+            featured = chosen  # put their own quiz front and centre, not one they cannot play
     for group in days:
         for item in group["items"]:
             item["locked"] = locked
+            item["played_other"] = chosen if chosen and not item["attempt"] else None
     partners = []
     if is_event:
         partners = list(workshop.partner_links.select_related("partner"))
@@ -468,6 +589,9 @@ def _workshop_page(request, workshop, active=None):
             # value is on every item of days[].items as "locked".
             "locked": locked,
             "featured_locked": locked and featured is not None,
+            "featured_played_other": (
+                chosen if chosen and featured is not None and featured.id not in mine else None
+            ),
         },
     )
 
@@ -790,6 +914,26 @@ def _workshops_context(request, active):
     def locked(quiz):
         return quiz.workshop.is_locked_for(user, quiz.workshop_id in attended)
 
+    # "One activity per student": the quiz this student already chose in each such
+    # programme. One query, and none when no programme here has the setting.
+    chosen = {}
+    single = {
+        q.workshop_id for q in live_quizzes + entry_quizzes if q.workshop.one_activity_per_student
+    }
+    if single and user.is_authenticated and not user.is_staff:
+        for a in (
+            Attempt.objects.filter(
+                user=user, quiz__workshop_id__in=single, quiz__is_published=True
+            )
+            .select_related("quiz")
+            .order_by("-started_at", "-id")
+        ):
+            chosen[a.quiz.workshop_id] = a.quiz  # ends on the first one started
+
+    def played_other(quiz):
+        other = chosen.get(quiz.workshop_id)
+        return other if other is not None and other.id != quiz.id and quiz.id not in mine else None
+
     items = []
     for quiz in live_quizzes:
         attempt = mine.get(quiz.id)
@@ -800,6 +944,7 @@ def _workshops_context(request, active):
                 "quiz": quiz,
                 "attempt": attempt,
                 "locked": locked(quiz),
+                "played_other": played_other(quiz),
                 **_entry_info(request.user, quiz, entered_ids),
             }
         )
@@ -811,7 +956,12 @@ def _workshops_context(request, active):
         ),
         "live_quizzes": items,
         "entry_quizzes": [
-            {"quiz": quiz, "locked": locked(quiz), **_entry_info(request.user, quiz, entered_ids)}
+            {
+                "quiz": quiz,
+                "locked": locked(quiz),
+                "played_other": played_other(quiz),
+                **_entry_info(request.user, quiz, entered_ids),
+            }
             for quiz in entry_quizzes
         ],
     }
@@ -873,6 +1023,8 @@ def quiz_detail(request, pk):
             # are locked for this visitor, and how they can check in.
             "locked": _locked_for(request, quiz.workshop, checkin_state),
             "checkin": checkin_state,
+            # "One activity per student": the quiz this student chose instead of this one.
+            "played_other": None if attempt else _played_other(request.user, quiz),
         },
     )
 
@@ -882,7 +1034,7 @@ def quiz_enter(request, pk):
     """Enter a quiz during its entry window. Entering is what lets a student start it later."""
     quiz = _visible_quiz(request, pk)
     if request.method == "POST" and quiz.requires_entry:
-        refusal = _checkin_refusal(request, quiz)
+        refusal = _checkin_refusal(request, quiz) or _one_quiz_refusal(request, quiz)
         if refusal is not None:
             return refusal
         status = quiz.entry_status
@@ -891,6 +1043,33 @@ def quiz_enter(request, pk):
         elif not QuizEntry.objects.filter(user=request.user, quiz=quiz).exists():
             messages.error(request, ENTRY_NOT_OPEN if status == "upcoming" else ENTRY_OVER)
     return redirect("quiz_detail", pk=pk)
+
+
+def _played_other(user, quiz):
+    """With "One activity per student": the other quiz of this programme the student has
+    already started, or None. Staff are exempt; an attempt that exists is never asked."""
+    if not quiz.workshop.one_activity_per_student or not user.is_authenticated or user.is_staff:
+        return None
+    # Published quizzes only: a rehearsal quiz taken back to draft does not use up
+    # the student's one quiz, and its title is never shown.
+    other = (
+        Attempt.objects.filter(
+            user=user, quiz__workshop_id=quiz.workshop_id, quiz__is_published=True
+        )
+        .exclude(quiz=quiz)
+        .select_related("quiz")
+        .order_by("started_at", "id")
+        .first()
+    )
+    return other.quiz if other else None
+
+
+def _one_quiz_refusal(request, quiz):
+    other = _played_other(request.user, quiz)
+    if other is None:
+        return None
+    messages.error(request, ONE_ACTIVITY.format(title=other.title))
+    return redirect("quiz_detail", pk=quiz.pk)
 
 
 def _start_refusal(request, quiz):
@@ -903,7 +1082,7 @@ def _start_refusal(request, quiz):
     """
     if Attempt.objects.filter(user=request.user, quiz=quiz).exists():
         return None  # already started: never locked out, by check-in or by entry
-    refusal = _checkin_refusal(request, quiz)
+    refusal = _checkin_refusal(request, quiz) or _one_quiz_refusal(request, quiz)
     if refusal is not None:
         return refusal
     if _may_start(request, quiz):
@@ -945,6 +1124,14 @@ def quiz_start(request, pk):
     created = False
     try:
         with transaction.atomic():
+            if quiz.workshop.one_activity_per_student and not request.user.is_staff:
+                # Two Start presses on two quizzes at the same moment: they queue on
+                # the student's own row, and the second one sees the first's attempt.
+                User.objects.select_for_update().get(pk=request.user.pk)
+                if not Attempt.objects.filter(user=request.user, quiz=quiz).exists():
+                    refusal = _one_quiz_refusal(request, quiz)
+                    if refusal is not None:
+                        return refusal
             # The student's question set is drawn here, once, and never again.
             _, created = Attempt.objects.get_or_create(
                 user=request.user, quiz=quiz,

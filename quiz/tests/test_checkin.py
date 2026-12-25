@@ -20,7 +20,7 @@ from ..models import (
     checked_in_counts, checkin_window_seconds, mark_attended,
 )
 from .test_admin import parse_csv as rows_of
-from .base import Base, at, minutes, seconds
+from .base import Base, at, minutes, next_phone, seconds
 
 OFF, OPEN, QR, ROTATING = "off", "open", "qr", "rotating"
 EXPIRED = "That check-in code has expired. Scan the code at the stall again."
@@ -422,7 +422,7 @@ class PassTests(CheckinBase):
         response = self.client.post(
             reverse("signup"),
             {
-                "full_name": "New Student", "email": "new@example.com",
+                "full_name": "New Student", "email": "new@example.com", "phone": next_phone(),
                 "password": "secret123", "from": event.slug, "next": self.page(event),
             },
             follow=True,
@@ -992,11 +992,12 @@ class AttendanceAdminTests(AdminBase):
         self.assertTrue(response.content.decode("utf-8").startswith(BOM))
         rows = rows_of(response)
         self.assertEqual(
-            rows[0], ["Programme", "Day", "Name", "Email", "Recorded at (Nepal time)", "How"]
+            rows[0],
+            ["Programme", "Day", "Name", "Email", "Phone", "Recorded at (Nepal time)", "How"],
         )
         today = timezone.localdate().isoformat()
         self.assertEqual(
-            [r[:4] + r[5:] for r in rows[1:]],
+            [r[:4] + r[6:] for r in rows[1:]],
             [
                 ["Stall Day", today, "'=Asha", "asha@example.com", "Checked in"],
                 ["Stall Day", today, "Bikash", "b@example.com", "Took part in a quiz"],
@@ -1119,7 +1120,7 @@ class NavbarLoginAfterScanTests(TestCase):
     def test_signup_from_the_navbar_finishes_the_check_in(self):
         from ..models import Attendance
         self.scan()
-        self.client.post("/signup/", {"full_name": "A B", "email": "nav@example.com", "password": "secret123"})
+        self.client.post("/signup/", {"full_name": "A B", "email": "nav@example.com", "phone": next_phone(), "password": "secret123"})
         self.assertEqual(Attendance.objects.filter(user__username="nav@example.com", workshop=self.event).count(), 1)
 
     def test_login_from_the_navbar_finishes_the_check_in(self):

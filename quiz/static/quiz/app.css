@@ -612,3 +612,10 @@ legend.qn + * { clear: both; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ---- signup: the email code step ---- */
+.locked-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.locked-fields input { background: var(--muted); color: var(--muted-fg); cursor: not-allowed; opacity: 1; -webkit-text-fill-color: var(--muted-fg); }
+.code-input { font-family: var(--font-num, "Space Grotesk", monospace); font-size: 1.5rem; letter-spacing: 0.4em; text-align: center; }
+.code-actions { justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
+.code-actions .btn { flex: 1 1 10rem; min-height: 44px; }

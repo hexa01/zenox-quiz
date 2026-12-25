@@ -4,7 +4,7 @@
 Standard library only. Each simulated student does what a real one does:
 
     GET  /signup/                 (gets the CSRF cookie)
-    POST /signup/                 (unique email: load-<run>-<i>@example.com)
+    POST /signup/                 (unique email: load-<run>-<i>@example.com, and a unique phone)
     GET  /quiz/<id>/
     POST /quiz/<id>/enter/        (only when the quiz has an entry window that is open)
     POST /quiz/<id>/start/
@@ -38,6 +38,7 @@ import secrets
 import sys
 import threading
 import time
+import zlib
 from collections import Counter, defaultdict
 from urllib.parse import urlencode, urlsplit
 
@@ -167,14 +168,29 @@ class Browser:
         return path + ("?" + u.query if u.query else "")
 
 
+def phone_for(run, label):
+    """A mobile number the signup form accepts (10 digits starting 96, 97 or 98).
+
+    Each run tag gets its own block of 10,000 numbers and each student one number
+    in it (the probe takes 0000), so no two students of a run share a phone.
+    """
+    block = zlib.crc32(str(run).encode()) % 30000
+    index = int(label) % 10000 if label.isdigit() else 0
+    return str(9_600_000_000 + block * 10000 + index)
+
+
 def signup(browser, run, label, name):
     browser.request("GET signup", "GET", "/signup/")
     email = f"load-{run}-{label}@example.com"
+    form = {
+        "full_name": name, "email": email, "phone": phone_for(run, label),
+        "password": f"pw-{run}-{label}", "next": "",
+    }
     _, location, text = browser.request(
         "POST signup",
         "POST",
         "/signup/",
-        form={"full_name": name, "email": email, "password": f"pw-{run}-{label}", "next": ""},
+        form=form,
         expect=(302, 200),
     )
     if not location:  # 200 = the form came back with an error

@@ -10,10 +10,10 @@
   {% if live_quizzes or entry_quizzes %}
     <div class="feature-list">
     {% for item in live_quizzes %}
-      {% include "quiz/_feature.html" with quiz=item.quiz attempt=item.attempt entry_state=item.entry_state locked=item.locked show_workshop=True board_url="" %}
+      {% include "quiz/_feature.html" with quiz=item.quiz attempt=item.attempt entry_state=item.entry_state locked=item.locked played_other=item.played_other show_workshop=True board_url="" %}
     {% endfor %}
     {% for item in entry_quizzes %}
-      {% include "quiz/_feature.html" with quiz=item.quiz attempt=None entry_state=item.entry_state locked=item.locked show_workshop=True board_url="" %}
+      {% include "quiz/_feature.html" with quiz=item.quiz attempt=None entry_state=item.entry_state locked=item.locked played_other=item.played_other show_workshop=True board_url="" %}
     {% endfor %}
     </div>
   {% endif %}

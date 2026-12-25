@@ -25,8 +25,8 @@ from .exports import (
     attendance_csv, quiz_results_csv, workshop_attendance_csv, workshop_results_csv,
 )
 from .models import (
-    Answer, Attempt, Attendance, Choice, Partner, Question, Quiz, QuizEntry, Workshop,
-    WorkshopPartner, clear_leaderboard_cache,
+    Answer, Attempt, Attendance, Choice, Partner, Question, Quiz, QuizEntry, StudentProfile,
+    Workshop, WorkshopPartner, clear_leaderboard_cache,
 )
 from .templatetags.quiz_extras import duration
 
@@ -646,6 +646,7 @@ def duplicate_workshop(workshop):
             is_featured=False,
             checkin_mode=workshop.checkin_mode,  # the secret is new: Workshop.save()
             activities_need_checkin=workshop.activities_need_checkin,
+            one_activity_per_student=workshop.one_activity_per_student,
         )
         WorkshopPartner.objects.bulk_create(
             WorkshopPartner(
@@ -736,6 +737,15 @@ class WorkshopAdmin(ModelAdmin):
                 "Activities need check-in: a student has to check in that day before they "
                 "can enter or start a quiz here; a quiz they have already started can "
                 "always be finished.",
+            },
+        ),
+        (
+            "Activities",
+            {
+                "fields": ["one_activity_per_student"],
+                "description": "Off: a student can play every activity here. On: a student who "
+                "has started one activity cannot start another, so they have to choose (for "
+                "example when each activity has its own prize). Staff accounts are not limited.",
             },
         ),
     ]
@@ -1451,6 +1461,17 @@ class SignupSourceFilter(admin.SimpleListFilter):
         return queryset
 
 
+class StudentProfileInline(TabularInline):
+    """The student's phone, on their own page. Optional: older accounts have none."""
+
+    model = StudentProfile
+    fields = ["phone"]
+    extra = 0
+    max_num = 1
+    can_delete = False
+    verbose_name_plural = "Phone"
+
+
 @admin.register(User)
 class StudentAdmin(BaseUserAdmin, ModelAdmin):
     """Students and staff. Reset a forgotten password from the student's page."""
@@ -1460,12 +1481,18 @@ class StudentAdmin(BaseUserAdmin, ModelAdmin):
     change_password_form = AdminPasswordChangeForm
 
     list_display = [
-        "full_name", "email_address", "signed_up_from", "date_joined", "quizzes_submitted",
-        "total_score", "is_staff",
+        "full_name", "email_address", "phone", "signed_up_from", "date_joined",
+        "quizzes_submitted", "total_score", "is_staff",
     ]
+    inlines = [StudentProfileInline]
     list_display_links = ["full_name", "email_address"]
     list_filter = [SignupSourceFilter, "is_staff", "is_active"]
-    list_select_related = ["signup_source__workshop"]
+    list_select_related = ["signup_source__workshop", "profile"]
+
+    @admin.display(description="Phone", ordering="profile__phone")
+    def phone(self, obj):
+        profile = getattr(obj, "profile", None)
+        return (profile.phone if profile else None) or "–"
 
     @admin.display(description="Signed up from", ordering="signup_source__workshop__name")
     def signed_up_from(self, obj):
@@ -1474,8 +1501,8 @@ class StudentAdmin(BaseUserAdmin, ModelAdmin):
             return "–"
         return source.workshop.name if source.workshop else "Home page"
     list_filter_submit = True
-    search_fields = ["first_name", "last_name", "email", "username"]
-    search_help_text = "Search by name or email."
+    search_fields = ["first_name", "last_name", "email", "username", "profile__phone"]
+    search_help_text = "Search by name, email or phone."
     ordering = ["-date_joined"]
     readonly_fields = ["quiz_results", "last_login", "date_joined"]
     fieldsets = [

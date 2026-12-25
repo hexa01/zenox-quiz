@@ -4,6 +4,8 @@ from io import StringIO
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+
+from .base import next_phone
 from django.test import TestCase
 from django.utils import timezone
 
@@ -90,7 +92,7 @@ class SeedFinalTests(TestCase):
 
 class SafeNextTests(TestCase):
     def test_junk_next_value_is_ignored_on_signup_and_login(self):
-        r = self.client.post("/signup/", {"full_name": "A B", "email": "n@example.com", "password": "secret123", "next": "NotAPath"})
+        r = self.client.post("/signup/", {"full_name": "A B", "email": "n@example.com", "phone": next_phone(), "password": "secret123", "next": "NotAPath"})
         self.assertRedirects(r, "/", fetch_redirect_response=False)
         self.client.post("/logout/")
         r = self.client.post("/login/", {"username": "n@example.com", "password": "secret123", "next": "NotAPath"})

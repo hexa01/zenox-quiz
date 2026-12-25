@@ -1137,9 +1137,9 @@ class ExportTests(SetBase):
 
         rows = quiz_results_rows(quiz)
         header, body = rows[0], rows[1:]
-        self.assertEqual(header[9:], [f"Q{i}: {q.text}" for i, q in enumerate(questions, start=1)])
+        self.assertEqual(header[10:], [f"Q{i}: {q.text}" for i, q in enumerate(questions, start=1)])
         row = [r for r in body if r[2] == self.student.email][0]
-        self.assertEqual(row[3:5], [1, 2])
+        self.assertEqual(row[4:6], [1, 2])
         expected = []
         for question in questions:
             if question.pk == mine[0].pk:
@@ -1148,14 +1148,14 @@ class ExportTests(SetBase):
                 expected.append("Not answered")
             else:
                 expected.append("Not in their set")
-        self.assertEqual(row[9:], expected)
-        self.assertEqual(row[9:].count("Not in their set"), 4)
+        self.assertEqual(row[10:], expected)
+        self.assertEqual(row[10:].count("Not in their set"), 4)
 
         row = [r for r in body if r[2] == working_user.email][0]
-        self.assertEqual(row[8], "still answering")
-        self.assertEqual(row[9:].count("Not in their set"), 4)
-        self.assertEqual(row[9:].count("Not answered"), 1)
-        self.assertEqual(sum(cell.startswith("Wrong: ") for cell in row[9:]), 1)
+        self.assertEqual(row[9], "still answering")
+        self.assertEqual(row[10:].count("Not in their set"), 4)
+        self.assertEqual(row[10:].count("Not answered"), 1)
+        self.assertEqual(sum(cell.startswith("Wrong: ") for cell in row[10:]), 1)
 
     def test_csv_download_through_the_admin(self):
         quiz = self.pool(n=5, each=2)
@@ -1171,7 +1171,7 @@ class ExportTests(SetBase):
         quiz = self.make_quiz("live", n_questions=3)
         self.start(quiz)
         self.submit(quiz)
-        self.assertEqual(quiz_results_rows(quiz)[1][9:], ["Not answered"] * 3)
+        self.assertEqual(quiz_results_rows(quiz)[1][10:], ["Not answered"] * 3)
 
 
 class DuplicateTests(SetBase):

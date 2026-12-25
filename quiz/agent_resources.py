@@ -88,6 +88,7 @@ register(Resource(
     fields=[
         "name", "slug", "kind", "description", "starts_on", "ends_on", "venue", "website",
         "partnership", "checkin_mode", "activities_need_checkin",
+        "one_activity_per_student",
     ],
     read_only=["is_active", "is_featured"],
     computed={

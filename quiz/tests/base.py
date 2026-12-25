@@ -7,6 +7,7 @@ Time is controlled without sleeping: quizzes and attempts are created with
 import json
 from contextlib import contextmanager
 from datetime import timedelta
+from itertools import count
 from unittest import mock
 
 from django.conf import settings
@@ -30,6 +31,14 @@ def at(moment):
     """Freeze timezone.now() at `moment`."""
     with mock.patch("django.utils.timezone.now", return_value=moment):
         yield
+
+
+_phones = count(1)
+
+
+def next_phone():
+    """A valid Nepal mobile number nobody else in the test run has: signup needs one."""
+    return f"98{next(_phones):08d}"
 
 
 def minutes(n):
