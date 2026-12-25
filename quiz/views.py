@@ -559,6 +559,24 @@ def _workshop_page(request, workshop, active=None):
         for item in group["items"]:
             item["locked"] = locked
             item["played_other"] = chosen if chosen and not item["attempt"] else None
+    # The panels at the top. Usually one. With "one activity per student" and no
+    # choice made yet, every quiz that is equally "next" gets a panel, so the page
+    # does not push the student towards the first of them.
+    featured_quizzes = [featured] if featured is not None else []
+    if featured is not None and chosen is None and workshop is not None and workshop.one_activity_per_student:
+        if featured in live_open:
+            featured_quizzes = live_open
+        elif featured in upcoming and featured not in entering:
+            featured_quizzes = [q for q in upcoming if _next_event(q) == _next_event(featured)]
+    featured_items = [
+        {
+            "quiz": q,
+            "attempt": mine.get(q.id),
+            "entry_state": entry[q.id]["entry_state"],
+            "played_other": chosen if chosen and q.id not in mine else None,
+        }
+        for q in featured_quizzes
+    ]
     partners = []
     if is_event:
         partners = list(workshop.partner_links.select_related("partner"))
@@ -576,6 +594,8 @@ def _workshop_page(request, workshop, active=None):
             "multiple_workshops": _home_is_hub(active),
             "days": days,
             "featured": featured,
+            # One dict per navy panel: {quiz, attempt, entry_state, played_other}.
+            "featured_items": featured_items,
             "featured_attempt": mine.get(featured.id) if featured else None,
             "featured_entry_state": entry[featured.id]["entry_state"] if featured else None,
             "any_closed": any(q.status == "closed" for q in quizzes),

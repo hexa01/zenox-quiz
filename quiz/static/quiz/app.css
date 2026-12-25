@@ -205,6 +205,7 @@ main:focus { outline: none; }
 .feature .muted { color: rgb(255 255 255 / 0.78); }
 .feature .clockbox { text-align: right; }
 .feature-list > * + * { margin-top: 1rem; }
+.pick-one { font-weight: 600; margin-bottom: 0.75rem; }
 .feature .what .icon { vertical-align: -0.15em; margin-right: 0.25rem; }
 .feature .entry-msg { margin-top: 0.75rem; max-width: 52ch; }
 .feature .actions:not(:has(*)) { display: none; }

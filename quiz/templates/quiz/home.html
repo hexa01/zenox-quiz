@@ -34,11 +34,16 @@
 
   {# The navy panel is for something to act on. An event with no quiz to wait for says so quietly under Activities. #}
   {% if featured %}
+    {% if featured_items|length > 1 %}<p class="pick-one">Choose one. You can play only one of these.</p>{% endif %}
+    <div class="feature-list">
+    {% for f in featured_items %}
     {% if any_closed %}
-      {% include "quiz/_feature.html" with quiz=featured attempt=featured_attempt entry_state=featured_entry_state locked=featured_locked played_other=featured_played_other show_workshop=False %}
+      {% include "quiz/_feature.html" with quiz=f.quiz attempt=f.attempt entry_state=f.entry_state locked=featured_locked played_other=f.played_other show_workshop=False %}
     {% else %}
-      {% include "quiz/_feature.html" with quiz=featured attempt=featured_attempt entry_state=featured_entry_state locked=featured_locked played_other=featured_played_other show_workshop=False board_url="" %}
+      {% include "quiz/_feature.html" with quiz=f.quiz attempt=f.attempt entry_state=f.entry_state locked=featured_locked played_other=f.played_other show_workshop=False board_url="" %}
     {% endif %}
+    {% endfor %}
+    </div>
   {% elif not workshop.is_event %}
   <section class="feature" aria-labelledby="feature-title">
     <div>

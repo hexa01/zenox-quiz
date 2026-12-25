@@ -189,3 +189,34 @@ class PageTests(OneQuizBase):
         self.login(staff)
         _, items = self.items()
         self.assertIsNone(items[self.devops.pk]["played_other"])
+
+
+class ChoosePanelTests(OneQuizBase):
+    """Before a student has chosen, every quiz that is equally next gets a panel."""
+
+    def panels(self):
+        response = self.client.get(self.event.get_absolute_url())
+        return response, [f["quiz"] for f in response.context["featured_items"]]
+
+    def test_both_live_quizzes_have_a_panel_before_the_choice(self):
+        response, quizzes = self.panels()
+        self.assertEqual(quizzes, [self.devops, self.aiml])
+        self.assertContains(response, "Choose one. You can play only one of these.")
+        self.assertContains(response, 'class="feature"', count=2)
+
+    def test_only_the_chosen_quiz_has_a_panel_after_the_choice(self):
+        self.start(self.aiml)
+        response, quizzes = self.panels()
+        self.assertEqual(quizzes, [self.aiml])
+        self.assertNotContains(response, "Choose one.")
+
+    def test_one_panel_when_the_setting_is_off(self):
+        Workshop.objects.filter(pk=self.event.pk).update(one_activity_per_student=False)
+        response, quizzes = self.panels()
+        self.assertEqual(quizzes, [self.devops])
+        self.assertNotContains(response, "Choose one.")
+
+    def test_logged_out_visitor_sees_both(self):
+        self.client.logout()
+        _, quizzes = self.panels()
+        self.assertEqual(quizzes, [self.devops, self.aiml])
